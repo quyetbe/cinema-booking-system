@@ -44,7 +44,15 @@ async function importDatabase() {
         }
 
         console.log('📌 Đang đọc tệp database/cinema_db_full.sql...');
-        const sql = fs.readFileSync(dumpPath, 'utf8');
+        const rawBuf = fs.readFileSync(dumpPath);
+        let sql;
+        if (rawBuf.length >= 2 && rawBuf[0] === 0xFF && rawBuf[1] === 0xFE) {
+            sql = rawBuf.slice(2).toString('utf16le');
+        } else if (rawBuf.length >= 3 && rawBuf[0] === 0xEF && rawBuf[1] === 0xBB && rawBuf[2] === 0xBF) {
+            sql = rawBuf.slice(3).toString('utf8');
+        } else {
+            sql = rawBuf.toString('utf8');
+        }
 
         console.log('📌 Đang thực thi nạp toàn bộ bảng và dữ liệu mẫu...');
         await conn.query(sql);
