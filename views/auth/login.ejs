@@ -90,16 +90,17 @@
                     </div>
 
                     <div class="border-top pt-3 mt-3 text-center small">
+                        <% const inProd = typeof isProd !== 'undefined' && isProd; %>
                         <% if (isAdminPortal) { %>
-                            <a href="http://localhost:<%= typeof clientPort !== 'undefined' ? clientPort : 3000 %>" target="_blank" class="btn btn-outline-success btn-sm rounded-pill px-3 fw-semibold">
-                                <i class="fa-solid fa-window-restore me-1"></i> Mở Giao Diện Khách Hàng Song Song (:<%= typeof clientPort !== 'undefined' ? clientPort : 3000 %>)
+                            <a href="<%= inProd ? '/' : ('http://localhost:' + (typeof clientPort !== 'undefined' ? clientPort : 3000)) %>" <%= inProd ? '' : 'target="_blank"' %> class="btn btn-outline-success btn-sm rounded-pill px-3 fw-semibold">
+                                <i class="fa-solid fa-window-restore me-1"></i> Mở Giao Diện Khách Hàng<%= inProd ? '' : (' Song Song (:' + (typeof clientPort !== 'undefined' ? clientPort : 3000) + ')') %>
                             </a>
                         <% } else { %>
                             <div class="text-muted mb-2">
                                 Chưa có tài khoản? <a href="/auth/register<%= typeof returnTo !== 'undefined' && returnTo ? '?redirect=' + encodeURIComponent(returnTo) : '' %>" class="text-danger fw-bold text-decoration-none">Đăng ký ngay</a>
                             </div>
-                            <a href="http://localhost:<%= typeof adminPort !== 'undefined' ? adminPort : 3001 %>" target="_blank" class="btn btn-outline-dark btn-sm rounded-pill px-3 fw-semibold">
-                                <i class="fa-solid fa-shield-halved me-1"></i> Mở Cổng Quản Trị Admin / Manager Song Song (:<%= typeof adminPort !== 'undefined' ? adminPort : 3001 %>)
+                            <a href="<%= inProd ? '/auth/login?portal=admin' : ('http://localhost:' + (typeof adminPort !== 'undefined' ? adminPort : 3001)) %>" <%= inProd ? '' : 'target="_blank"' %> class="btn btn-outline-dark btn-sm rounded-pill px-3 fw-semibold">
+                                <i class="fa-solid fa-shield-halved me-1"></i> Mở Cổng Quản Trị Admin / Manager<%= inProd ? '' : (' Song Song (:' + (typeof adminPort !== 'undefined' ? adminPort : 3001) + ')') %>
                             </a>
                         <% } %>
                     </div>

@@ -32,8 +32,9 @@
             <div class="d-flex align-items-center gap-3">
                 <a href="/pricing"><i class="fa-solid fa-ticket-simple me-1 text-warning"></i> Ưu Đãi Thành Viên</a>
                 <span class="text-secondary">|</span>
-                <a href="http://localhost:<%= typeof adminPort !== 'undefined' ? adminPort : 3001 %>" target="_blank" class="text-danger fw-bold">
-                    <i class="fa-solid fa-shield-halved me-1"></i> Cổng Admin / Manager (:<%= typeof adminPort !== 'undefined' ? adminPort : 3001 %>)
+                <% const inProd = typeof isProd !== 'undefined' && isProd; %>
+                <a href="<%= inProd ? '/admin/login' : ('http://localhost:' + (typeof adminPort !== 'undefined' ? adminPort : 3001)) %>" <%= inProd ? '' : 'target="_blank"' %> class="text-danger fw-bold">
+                    <i class="fa-solid fa-shield-halved me-1"></i> Cổng Admin / Manager<%= inProd ? '' : (' (:' + (typeof adminPort !== 'undefined' ? adminPort : 3001) + ')') %>
                 </a>
             </div>
         </div>
@@ -106,14 +107,15 @@
                             </div>
                         <% } %>
 
+                        <% const adminBase = (typeof isProd !== 'undefined' && isProd) ? '' : ('http://localhost:' + (typeof adminPort !== 'undefined' ? adminPort : 3001)); %>
                         <% if (currentUser.role_name === 'manager' || currentUser.role_name === 'admin') { %>
-                            <a href="http://localhost:<%= typeof adminPort !== 'undefined' ? adminPort : 3001 %>/manager/dashboard" target="_blank" class="btn btn-outline-primary btn-sm me-2 fw-bold shadow-sm">
+                            <a href="<%= adminBase %>/manager/dashboard" <%= adminBase ? 'target="_blank"' : '' %> class="btn btn-outline-primary btn-sm me-2 fw-bold shadow-sm">
                                 <i class="fa-solid fa-chart-pie me-1"></i> Quản Lý
                             </a>
                         <% } %>
 
                         <% if (currentUser.role_name === 'admin') { %>
-                            <a href="http://localhost:<%= typeof adminPort !== 'undefined' ? adminPort : 3001 %>/admin/approvals" target="_blank" class="btn btn-outline-danger btn-sm me-2 fw-bold shadow-sm">
+                            <a href="<%= adminBase %>/admin/approvals" <%= adminBase ? 'target="_blank"' : '' %> class="btn btn-outline-danger btn-sm me-2 fw-bold shadow-sm">
                                 <i class="fa-solid fa-clipboard-check me-1"></i> Duyệt Đơn
                             </a>
                         <% } %>

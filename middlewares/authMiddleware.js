@@ -69,8 +69,10 @@ const CLIENT_PORT = Number(process.env.PORT || 3000);
 const ADMIN_PORT = Number(process.env.ADMIN_PORT || 3001);
 
 function isAdminPortalRequest(req) {
-    const localPort = req.socket ? req.socket.localPort : null;
-    if (localPort === ADMIN_PORT) return true;
+    if (process.env.NODE_ENV !== 'production') {
+        const localPort = req.socket ? req.socket.localPort : null;
+        if (localPort === ADMIN_PORT) return true;
+    }
     const p = req.path || '';
     if (p.startsWith('/admin') || p.startsWith('/manager') || p.startsWith('/staff')) return true;
     if ((req.query && req.query.portal === 'admin') || (req.body && req.body.portal === 'admin')) return true;
@@ -105,6 +107,7 @@ async function checkAuth(req, res, next) {
     res.locals.adminUser = adminUser;
     res.locals.clientPort = CLIENT_PORT;
     res.locals.adminPort = ADMIN_PORT;
+    res.locals.isProd = process.env.NODE_ENV === 'production';
     res.locals.currentPath = req.path;
     res.locals.formatTime = formatTime;
     res.locals.formatDate = formatDate;

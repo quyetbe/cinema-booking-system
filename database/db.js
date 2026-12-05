@@ -3,7 +3,15 @@ const mysql = require('mysql2/promise');
 const path = require('path');
 const fs = require('fs');
 
-// Cấu hình kết nối MySQL Database
+// Cấu hình kết nối MySQL Database (hỗ trợ SSL cho TiDB Cloud, Aiven, Railway...)
+const useSsl = process.env.DB_SSL === 'true' || process.env.DB_SSL === '1';
+const sslConfig = useSsl
+    ? {
+        minVersion: 'TLSv1.2',
+        rejectUnauthorized: process.env.DB_SSL_REJECT_UNAUTHORIZED === 'true'
+    }
+    : undefined;
+
 const pool = mysql.createPool({
     host: process.env.DB_HOST || '127.0.0.1',
     user: process.env.DB_USER || 'root',
@@ -15,7 +23,8 @@ const pool = mysql.createPool({
     queueLimit: 0,
     charset: 'utf8mb4',
     multipleStatements: true,
-    decimalNumbers: true
+    decimalNumbers: true,
+    ...(sslConfig ? { ssl: sslConfig } : {})
 });
 
 // Tự động kiểm tra và khởi tạo bảng MySQL nếu chưa có
@@ -64,12 +73,16 @@ async function initDatabase() {
     try {
         const [tables] = await pool.query("SHOW TABLES LIKE 'movies'");
         if (tables.length === 0) {
-            console.log('📌 Chưa tìm thấy các bảng trong MySQL cinema_db, đang tự động nạp schema_mysql.sql...');
+            console.log('📌 Chưa tìm thấy các bảng trong MySQL, đang tự động nạp schema_mysql.sql...');
             const schemaPath = path.join(__dirname, 'schema_mysql.sql');
             if (fs.existsSync(schemaPath)) {
-                const schemaSql = fs.readFileSync(schemaPath, 'utf8');
+                const rawSchemaSql = fs.readFileSync(schemaPath, 'utf8');
+                // Loại bỏ CREATE DATABASE / USE để tương thích với DB cloud (tên DB cố định như test/defaultdb)
+                const schemaSql = rawSchemaSql
+                    .replace(/^\s*CREATE\s+DATABASE\s+[^;]+;\s*$/gim, '')
+                    .replace(/^\s*USE\s+[^;]+;\s*$/gim, '');
                 await pool.query(schemaSql);
-                console.log('✅ Khởi tạo cấu trúc bảng MySQL cinema_db thành công!');
+                console.log('✅ Khởi tạo cấu trúc bảng MySQL thành công!');
             }
         }
 

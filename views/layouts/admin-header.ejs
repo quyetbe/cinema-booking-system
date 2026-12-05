@@ -115,10 +115,11 @@
                         <span>Soát Vé QR Code</span>
                     </a>
                 </li>
+                <% const clientBaseUrl = (typeof isProd !== 'undefined' && isProd) ? '/' : ('http://localhost:' + (typeof clientPort !== 'undefined' ? clientPort : 3000)); %>
                 <li>
-                    <a class="nav-link" href="http://localhost:<%= typeof clientPort !== 'undefined' ? clientPort : 3000 %>" target="_blank">
+                    <a class="nav-link" href="<%= clientBaseUrl %>" <%= (typeof isProd !== 'undefined' && isProd) ? '' : 'target="_blank"' %>>
                         <i class="fa-solid fa-arrow-up-right-from-square text-success"></i>
-                        <span>Trang Khách Hàng (:<%= typeof clientPort !== 'undefined' ? clientPort : 3000 %>)</span>
+                        <span>Trang Khách Hàng<%= (typeof isProd !== 'undefined' && isProd) ? '' : (' (:' + (typeof clientPort !== 'undefined' ? clientPort : 3000) + ')') %></span>
                     </a>
                 </li>
             </ul>
@@ -184,7 +185,7 @@
                         </div>
                     <% } %>
 
-                    <a href="http://localhost:<%= typeof clientPort !== 'undefined' ? clientPort : 3000 %>" target="_blank" class="btn btn-outline-success btn-sm rounded-pill fw-semibold d-none d-md-inline-flex align-items-center gap-1">
+                    <a href="<%= clientBaseUrl %>" <%= (typeof isProd !== 'undefined' && isProd) ? '' : 'target="_blank"' %> class="btn btn-outline-success btn-sm rounded-pill fw-semibold d-none d-md-inline-flex align-items-center gap-1">
                         <i class="fa-solid fa-window-restore"></i>
                         <span>Mở Trang Khách Hàng</span>
                     </a>

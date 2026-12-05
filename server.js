@@ -24,6 +24,11 @@ const PORT = Number(process.env.PORT || 3000);
 const ADMIN_PORT = Number(process.env.ADMIN_PORT || 3001);
 const isProd = process.env.NODE_ENV === 'production';
 
+// Tin cậy reverse proxy trên môi trường cloud (Render, Koyeb, Railway...) để cookie Secure hoạt động đúng
+if (isProd) {
+    app.set('trust proxy', 1);
+}
+
 // Tắt header công nghệ Express (Chống footprinting)
 app.disable('x-powered-by');
 
@@ -106,7 +111,7 @@ app.use('/auth/register', authLimiter);
 app.use((req, res, next) => {
     if (['POST', 'PUT', 'DELETE'].includes(req.method)) {
         const origin = req.headers['origin'];
-        const host = req.headers['host'];
+        const host = req.headers['x-forwarded-host'] || req.headers['host'];
         if (origin && host) {
             try {
                 const originHost = new URL(origin).host;
@@ -124,9 +129,9 @@ app.use((req, res, next) => {
 // Global Authentication Middleware (Tách phiên song song Client & Admin/Manager)
 app.use(checkAuth);
 
-// Điều hướng tự động cho Cổng Quản Trị song song (http://localhost:3001)
+// Điều hướng tự động cho Cổng Quản Trị song song (http://localhost:3001 khi chạy local)
 app.get('/', (req, res, next) => {
-    if (req.socket && req.socket.localPort === ADMIN_PORT) {
+    if (!isProd && req.socket && req.socket.localPort === ADMIN_PORT) {
         const adminUser = req.session && req.session.adminUser;
         if (!adminUser) {
             return res.redirect('/auth/login?portal=admin');
@@ -189,7 +194,7 @@ app.listen(PORT, () => {
     console.log('====================================================================');
 });
 
-if (ADMIN_PORT !== PORT) {
+if (!isProd && ADMIN_PORT !== PORT) {
     const adminServer = app.listen(ADMIN_PORT, () => {
         console.log(`✅ Cổng Quản trị song song (Admin / Manager) đang chạy tại: http://localhost:${ADMIN_PORT}`);
     });
