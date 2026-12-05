@@ -4,8 +4,9 @@ const Seat = require('../models/Seat');
 const Combo = require('../models/Combo');
 const Booking = require('../models/Booking');
 const Ticket = require('../models/Ticket');
-const { query } = require('../database/db');
+const { query, get } = require('../database/db');
 const { getSystemSettings, getEnabledPaymentMethods } = require('../services/paymentConfig');
+const { bookingEvents } = require('../services/bookingEvents');
 
 class StaffController {
     // 1. Giao diện bán vé tại quầy (POS Counter)
@@ -14,9 +15,8 @@ class StaffController {
             const nowLocal = new Date();
             const pad = (n) => String(n).padStart(2, '0');
             const todayStr = `${nowLocal.getFullYear()}-${pad(nowLocal.getMonth() + 1)}-${pad(nowLocal.getDate())}`;
-            const movies = await Movie.getNowShowing();
-            const combos = await Combo.getAllActive();
-            const cinemas = await query('SELECT * FROM cinemas WHERE status = "active" ORDER BY id ASC');
+            const nowLocalStr = `${todayStr} ${pad(nowLocal.getHours())}:${pad(nowLocal.getMinutes())}:${pad(nowLocal.getSeconds())}`;
+            const bounds = Showtime.getDayBounds(todayStr);
 
             const activeStaff = req.currentUser || req.session.adminUser || req.session.user;
             // Xác định rạp đang bán vé: query param > cookie > user cinema_id > mặc định 1
@@ -29,22 +29,35 @@ class StaffController {
             }
             selectedCinemaId = Number(selectedCinemaId);
 
+            // Chạy song song các truy vấn độc lập và dùng range scan thay cho DATE()
+            const [combos, cinemas, showtimes, paymentSettings] = await Promise.all([
+                Combo.getAllActive(),
+                query('SELECT * FROM cinemas WHERE status = "active" ORDER BY id ASC'),
+                query(`
+                    SELECT st.*, m.title as movie_title, m.poster_url, m.duration,
+                           r.room_name, r.screen_type, r.cinema_id,
+                           c.name as cinema_name, c.city as cinema_city, c.address as cinema_address
+                    FROM showtimes st
+                    JOIN movies m ON st.movie_id = m.id
+                    JOIN rooms r ON st.room_id = r.id
+                    JOIN cinemas c ON r.cinema_id = c.id
+                    WHERE st.status = 'scheduled' AND st.start_time > ? AND st.start_time < ? AND r.cinema_id = ?
+                    ORDER BY st.start_time ASC
+                `, [nowLocalStr, bounds.end, selectedCinemaId]),
+                getSystemSettings()
+            ]);
+
             const currentCinema = cinemas.find(c => Number(c.id) === selectedCinemaId) || cinemas[0];
 
-            // Lấy đúng các suất chiếu hôm nay của cơ sở đang chọn (không trộn suất chiếu của cơ sở khác)
-            const showtimes = await query(`
-                SELECT st.*, m.title as movie_title, m.poster_url, m.duration,
-                       r.room_name, r.screen_type, r.cinema_id,
-                       c.name as cinema_name, c.city as cinema_city, c.address as cinema_address
-                FROM showtimes st
-                JOIN movies m ON st.movie_id = m.id
-                JOIN rooms r ON st.room_id = r.id
-                JOIN cinemas c ON r.cinema_id = c.id
-                WHERE DATE(st.start_time) = DATE(?) AND st.status = 'scheduled' AND r.cinema_id = ?
-                ORDER BY st.start_time ASC
-            `, [todayStr, selectedCinemaId]);
+            // Chỉ liệt kê trong bộ lọc các phim thực sự có suất chiếu còn hiệu lực hôm nay tại cơ sở
+            const movieMap = new Map();
+            for (const st of showtimes) {
+                if (!movieMap.has(st.movie_id)) {
+                    movieMap.set(st.movie_id, { id: st.movie_id, title: st.movie_title });
+                }
+            }
+            const movies = Array.from(movieMap.values()).sort((a, b) => a.title.localeCompare(b.title, 'vi'));
 
-            const paymentSettings = await getSystemSettings();
             const paymentMethods = getEnabledPaymentMethods(paymentSettings);
 
             res.render('staff/pos', {
@@ -56,6 +69,7 @@ class StaffController {
                 selectedCinemaId,
                 currentCinema,
                 todayStr,
+                serverNowMs: Date.now(),
                 paymentSettings,
                 paymentMethods,
                 staffUser: activeStaff
@@ -64,6 +78,31 @@ class StaffController {
             console.error('Lỗi POS:', err);
             res.redirect('/');
         }
+    }
+
+    static apiShowtimesStream(req, res) {
+        res.setHeader('Content-Type', 'text/event-stream');
+        res.setHeader('Cache-Control', 'no-cache, no-transform');
+        res.setHeader('Connection', 'keep-alive');
+        res.flushHeaders?.();
+
+        res.write(`data: ${JSON.stringify({ type: 'connected' })}\n\n`);
+
+        const onChange = (payload) => {
+            if (payload) {
+                res.write(`data: ${JSON.stringify(payload)}\n\n`);
+            }
+        };
+        bookingEvents.on('showtime_change', onChange);
+
+        const heartbeat = setInterval(() => {
+            res.write(': ping\n\n');
+        }, 25000);
+
+        req.on('close', () => {
+            clearInterval(heartbeat);
+            bookingEvents.off('showtime_change', onChange);
+        });
     }
 
     // API lấy sơ đồ ghế cho POS
@@ -85,7 +124,11 @@ class StaffController {
                 seatsByRow
             });
         } catch (err) {
-            res.status(500).json({ success: false, message: err.message });
+            const isProd = process.env.NODE_ENV === 'production';
+            res.status(500).json({
+                success: false,
+                message: isProd ? 'Không thể tải sơ đồ ghế lúc này!' : err.message
+            });
         }
     }
 
@@ -101,26 +144,47 @@ class StaffController {
         } = req.body;
 
         try {
-            const parsedSeatIds = JSON.parse(seat_ids);
-            const parsedCombos = combos ? JSON.parse(combos) : [];
+            const showtime = await get('SELECT id, start_time, status FROM showtimes WHERE id = ?', [showtime_id]);
+            if (!showtime || showtime.status !== 'scheduled' || new Date(showtime.start_time) <= new Date()) {
+                return res.status(400).json({
+                    success: false,
+                    message: 'Suất chiếu này đã qua giờ chiếu hoặc đã bị hủy, không thể xuất vé!'
+                });
+            }
+
+            const parsedSeatIds = typeof seat_ids === 'string' ? JSON.parse(seat_ids) : seat_ids;
+            const seatIdSet = new Set(
+                Array.isArray(parsedSeatIds)
+                    ? parsedSeatIds.map(Number).filter(id => Number.isInteger(id) && id > 0)
+                    : []
+            );
+            if (seatIdSet.size === 0) {
+                return res.status(400).json({ success: false, message: 'Vui lòng chọn ít nhất 1 ghế để xuất vé!' });
+            }
+            const parsedCombos = combos ? (typeof combos === 'string' ? JSON.parse(combos) : combos) : [];
 
             const allSeats = await Seat.getSeatsWithStatusForShowtime(showtime_id, req.sessionID);
             const selectedSeats = allSeats
-                .filter(s => parsedSeatIds.includes(s.id))
+                .filter(s => seatIdSet.has(Number(s.id)) && (s.current_status === 'available' || s.current_status === 'selected'))
                 .map(s => ({
                     id: s.id,
                     seat_code: s.seat_code,
                     price: s.calculated_price
                 }));
 
+            if (selectedSeats.length !== seatIdSet.size) {
+                return res.status(400).json({ success: false, message: 'Ghế đã chọn không hợp lệ hoặc đã có người đặt!' });
+            }
+
             const comboList = [];
             for (const c of parsedCombos) {
-                if (c.quantity > 0) {
+                const qty = parseInt(c && c.quantity, 10);
+                if (Number.isInteger(qty) && qty >= 1 && qty <= 50) {
                     const comboObj = await Combo.findById(c.id);
                     if (comboObj) {
                         comboList.push({
                             id: comboObj.id,
-                            quantity: c.quantity,
+                            quantity: qty,
                             price: comboObj.price
                         });
                     }
@@ -150,9 +214,10 @@ class StaffController {
             });
         } catch (err) {
             console.error('Lỗi POS checkout:', err);
+            const isProd = process.env.NODE_ENV === 'production';
             res.status(500).json({
                 success: false,
-                message: 'Lỗi khi tạo vé tại quầy: ' + err.message
+                message: isProd ? 'Lỗi hệ thống khi tạo vé tại quầy. Vui lòng thử lại!' : 'Lỗi khi tạo vé tại quầy: ' + err.message
             });
         }
     }
@@ -208,7 +273,11 @@ class StaffController {
                 ticket
             });
         } catch (err) {
-            res.status(500).json({ success: false, message: err.message });
+            const isProd = process.env.NODE_ENV === 'production';
+            res.status(500).json({
+                success: false,
+                message: isProd ? 'Không thể kiểm tra thông tin vé lúc này!' : err.message
+            });
         }
     }
 
@@ -234,7 +303,11 @@ class StaffController {
 
             res.json(result);
         } catch (err) {
-            res.status(500).json({ success: false, message: err.message });
+            const isProd = process.env.NODE_ENV === 'production';
+            res.status(500).json({
+                success: false,
+                message: isProd ? 'Không thể xác nhận soát vé lúc này!' : err.message
+            });
         }
     }
 

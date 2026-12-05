@@ -140,6 +140,10 @@
                 <h4 class="text-dark fw-bold mb-1 d-flex align-items-center gap-2">
                     <i class="fa-solid fa-calendar-days text-danger"></i>
                     <span>LỊCH CHIẾU & ĐẶT VÉ TRỰC TUYẾN</span>
+                    <span class="badge bg-success-subtle text-success border border-success-subtle rounded-pill px-2 py-1 d-inline-flex align-items-center gap-1" style="font-size: 0.7rem;" title="Tự động ẩn suất đã qua giờ chiếu & cập nhật trực tiếp">
+                        <span class="rounded-circle bg-success d-inline-block" style="width: 7px; height: 7px;"></span>
+                        <span>Trực tiếp</span>
+                    </span>
                 </h4>
                 <div class="small text-muted d-flex align-items-center flex-wrap gap-2">
                     <% if (typeof currentCinema !== 'undefined' && currentCinema) { %>
@@ -193,10 +197,11 @@
         <% } %>
 
         <!-- Danh sách suất chiếu theo định dạng phòng -->
+        <div id="showtimesLiveContainer">
         <% if (totalShowtimes > 0) { %>
             <div class="row g-4">
                 <% Object.keys(groupedShowtimes).forEach(screenType => { %>
-                    <div class="col-12">
+                    <div class="col-12 showtime-group-col">
                         <div class="p-3 bg-light border rounded-3">
                             <div class="d-flex align-items-center gap-2 mb-3">
                                 <span class="badge bg-danger fs-6 fw-bold"><%= screenType %></span>
@@ -205,7 +210,7 @@
 
                             <div class="d-flex flex-wrap gap-2 gap-sm-3">
                                 <% groupedShowtimes[screenType].forEach(st => { %>
-                                    <a href="/booking/seats/<%= st.id %>" class="showtime-slot-card text-decoration-none p-3 rounded-3 text-center shadow-sm flex-grow-1 flex-sm-grow-0" style="min-width: 155px;">
+                                    <a href="/booking/seats/<%= st.id %>" class="showtime-slot-card text-decoration-none p-3 rounded-3 text-center shadow-sm flex-grow-1 flex-sm-grow-0" style="min-width: 155px;" data-start-ms="<%= new Date(st.start_time).getTime() %>">
                                         <div class="fs-4 fw-bold text-dark mb-1"><%= formatTime(st.start_time) %></div>
                                         <div class="small text-danger fw-semibold text-truncate" style="max-width: 185px;"><i class="fa-solid fa-location-dot me-1"></i><%= st.cinema_name || 'Cinestar' %></div>
                                         <div class="small text-muted mb-2 text-truncate" style="max-width: 185px;"><%= st.room_name %></div>
@@ -235,7 +240,145 @@
                 </button>
             </div>
         <% } %>
+        </div>
     </div>
 </div>
+
+<script>
+(function() {
+    const SERVER_NOW_MS = <%= typeof serverNowMs !== 'undefined' ? Number(serverNowMs) : Date.now() %>;
+    const serverOffsetMs = SERVER_NOW_MS - Date.now();
+    const MOVIE_ID = <%= Number(movie.id) %>;
+    const SELECTED_DATE = '<%= selectedDate %>';
+    const CURRENT_CINEMA_ID = <%= (typeof currentCinema !== 'undefined' && currentCinema) ? Number(currentCinema.id) : 'null' %>;
+    const CURRENT_CINEMA_NAME = '<%= (typeof currentCinema !== "undefined" && currentCinema) ? currentCinema.name.replace(/\'/g, "\\\'") : "" %>';
+
+    function getServerNow() {
+        return Date.now() + serverOffsetMs;
+    }
+
+    function escHtml(s) {
+        return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    }
+
+    function fmtTime(val) {
+        if (!val) return '';
+        const d = new Date(val);
+        if (!isNaN(d.getTime())) {
+            const pad = n => String(n).padStart(2, '0');
+            return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+        }
+        return String(val).substring(0, 5);
+    }
+
+    function renderEmptyState() {
+        const container = document.getElementById('showtimesLiveContainer');
+        if (!container) return;
+        const titleMsg = CURRENT_CINEMA_NAME
+            ? `Hiện chưa có suất chiếu tại ${escHtml(CURRENT_CINEMA_NAME)} cho ngày này!`
+            : 'Hiện chưa có suất chiếu cho ngày này!';
+        container.innerHTML = `
+            <div class="text-center py-5">
+                <i class="fa-regular fa-calendar-xmark text-muted display-4 mb-3"></i>
+                <h5 class="text-dark fw-bold">${titleMsg}</h5>
+                <p class="text-muted small mb-3">Vui lòng chọn ngày chiếu khác hoặc chuyển sang cơ sở rạp khác để tiếp tục đặt vé.</p>
+                <button type="button" class="btn btn-outline-danger btn-sm rounded-pill px-4 fw-bold" onclick="openCinemaModal()">
+                    <i class="fa-solid fa-location-dot me-1"></i> Đổi Cơ Sở Rạp Khác
+                </button>
+            </div>
+        `;
+    }
+
+    function renderShowtimes(groupedShowtimes, totalShowtimes) {
+        const container = document.getElementById('showtimesLiveContainer');
+        if (!container) return;
+        if (!totalShowtimes || Object.keys(groupedShowtimes || {}).length === 0) {
+            renderEmptyState();
+            return;
+        }
+        const groupsHtml = Object.keys(groupedShowtimes).map(screenType => {
+            const cardsHtml = (groupedShowtimes[screenType] || []).map(st => {
+                const startMs = new Date(st.start_time).getTime();
+                return `
+                    <a href="/booking/seats/${Number(st.id)}" class="showtime-slot-card text-decoration-none p-3 rounded-3 text-center shadow-sm flex-grow-1 flex-sm-grow-0" style="min-width: 155px;" data-start-ms="${startMs}">
+                        <div class="fs-4 fw-bold text-dark mb-1">${escHtml(fmtTime(st.start_time))}</div>
+                        <div class="small text-danger fw-semibold text-truncate" style="max-width: 185px;"><i class="fa-solid fa-location-dot me-1"></i>${escHtml(st.cinema_name || 'Cinestar')}</div>
+                        <div class="small text-muted mb-2 text-truncate" style="max-width: 185px;">${escHtml(st.room_name)}</div>
+                        <div class="badge bg-danger-subtle text-danger border border-danger-subtle fw-bold">
+                            ${Number(st.base_price || 0).toLocaleString('vi-VN')} đ
+                        </div>
+                    </a>
+                `;
+            }).join('');
+            return `
+                <div class="col-12 showtime-group-col">
+                    <div class="p-3 bg-light border rounded-3">
+                        <div class="d-flex align-items-center gap-2 mb-3">
+                            <span class="badge bg-danger fs-6 fw-bold">${escHtml(screenType)}</span>
+                            <span class="text-secondary small fw-semibold">Phòng chiếu tiêu chuẩn âm thanh đa chiều</span>
+                        </div>
+                        <div class="d-flex flex-wrap gap-2 gap-sm-3">${cardsHtml}</div>
+                    </div>
+                </div>
+            `;
+        }).join('');
+        container.innerHTML = `<div class="row g-4">${groupsHtml}</div>`;
+    }
+
+    function pruneExpiredShowtimes() {
+        const nowMs = getServerNow();
+        const cards = document.querySelectorAll('#showtimesLiveContainer .showtime-slot-card');
+        if (cards.length === 0) return;
+
+        let changed = false;
+        cards.forEach(card => {
+            const startMs = Number(card.dataset.startMs);
+            if (Number.isFinite(startMs) && startMs <= nowMs) {
+                card.remove();
+                changed = true;
+            }
+        });
+
+        if (!changed) return;
+        document.querySelectorAll('#showtimesLiveContainer .showtime-group-col').forEach(col => {
+            if (col.querySelectorAll('.showtime-slot-card').length === 0) {
+                col.remove();
+            }
+        });
+        if (document.querySelectorAll('#showtimesLiveContainer .showtime-slot-card').length === 0) {
+            renderEmptyState();
+        }
+    }
+
+    async function refreshShowtimesLive() {
+        try {
+            let url = `/movies/${MOVIE_ID}/api/showtimes?date=${encodeURIComponent(SELECTED_DATE)}`;
+            if (CURRENT_CINEMA_ID) url += `&cinema_id=${CURRENT_CINEMA_ID}`;
+            const res = await fetch(url, { cache: 'no-store' });
+            if (!res.ok) return;
+            const data = await res.json();
+            if (data && data.success) {
+                renderShowtimes(data.groupedShowtimes, data.totalShowtimes);
+                pruneExpiredShowtimes();
+            }
+        } catch (e) {}
+    }
+
+    pruneExpiredShowtimes();
+    setInterval(pruneExpiredShowtimes, 15000);
+
+    if (typeof EventSource !== 'undefined') {
+        const es = new EventSource(`/movies/${MOVIE_ID}/api/showtimes/stream`);
+        es.onmessage = (evt) => {
+            try {
+                const payload = JSON.parse(evt.data);
+                if (payload && payload.type && payload.type !== 'connected') {
+                    refreshShowtimesLive();
+                }
+            } catch (e) {}
+        };
+    }
+})();
+</script>
 
 <%- include('../layouts/footer') %>

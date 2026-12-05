@@ -30,12 +30,15 @@
                     </div>
                 </div>
             </div>
-            <div class="d-flex align-items-center gap-2">
+            <div class="d-flex flex-wrap align-items-center gap-2">
                 <% if (currentCinema) { %>
                     <span class="badge bg-danger-subtle text-danger border border-danger-subtle px-3 py-2 text-truncate d-none d-lg-inline" style="max-width: 380px;">
                         <i class="fa-solid fa-map-pin me-1"></i> <%= currentCinema.address %>
                     </span>
                 <% } %>
+                <a href="/staff/history" class="btn btn-outline-primary btn-sm rounded-pill px-3 fw-bold shadow-sm">
+                    <i class="fa-solid fa-clock-rotate-left me-1"></i> Lịch Sử Soát Vé
+                </a>
                 <a href="/staff/scan" class="btn btn-outline-danger btn-sm rounded-pill px-3 fw-bold shadow-sm">
                     <i class="fa-solid fa-qrcode me-1"></i> Chuyển Sang Soát Vé
                 </a>
@@ -62,8 +65,13 @@
                 </div>
 
                 <div class="d-flex justify-content-between align-items-center mb-2">
-                    <label class="form-label text-secondary small fw-bold mb-0">Danh Sách Suất Chiếu (<%= showtimes.length %>)</label>
+                    <label class="form-label text-secondary small fw-bold mb-0">Danh Sách Suất Chiếu (<span id="posShowtimesCount"><%= showtimes.length %></span>)</label>
                     <span class="badge bg-light text-secondary border small">Cơ sở: <%= currentCinema ? currentCinema.name.replace('Cinestar ', '') : '' %></span>
+                </div>
+
+                <div id="posLiveUpdateNotice" class="alert alert-info py-2 px-3 small d-none justify-content-between align-items-center mb-2">
+                    <span><i class="fa-solid fa-rotate me-1"></i> Lịch chiếu vừa cập nhật.</span>
+                    <button type="button" class="btn btn-info btn-sm py-0 px-2 text-white fw-bold" onclick="window.location.reload()">Cập nhật lịch chiếu mới</button>
                 </div>
 
                 <div class="d-flex flex-column gap-2 flex-grow-1 overflow-auto pe-1" style="max-height: 520px;" id="posShowtimesList">
@@ -72,6 +80,7 @@
                             <div class="p-3 bg-light border rounded-3 cursor-pointer showtime-card hover-shadow transition-all" 
                                  data-movie-id="<%= st.movie_id %>"
                                  data-showtime-id="<%= st.id %>"
+                                 data-start-ms="<%= new Date(st.start_time).getTime() %>"
                                  data-movie-title="<%= st.movie_title %>"
                                  data-room-name="<%= st.room_name %>"
                                  data-time="<%= formatTime(st.start_time) %>"
@@ -91,7 +100,7 @@
                     <% } else { %>
                         <div class="text-secondary text-center py-5">
                             <i class="fa-solid fa-calendar-xmark fs-2 text-muted mb-2"></i>
-                            <div>Chưa có suất chiếu nào cho cơ sở này hôm nay</div>
+                            <div>Đã hết suất chiếu sắp tới trong ngày tại cơ sở này</div>
                         </div>
                     <% } %>
                 </div>
@@ -307,6 +316,9 @@
 </div>
 
 <script>
+const escPosHtml = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const POS_SERVER_NOW_MS = <%= typeof serverNowMs !== 'undefined' ? Number(serverNowMs) : Date.now() %>;
+const posServerOffsetMs = POS_SERVER_NOW_MS - Date.now();
 let currentPosShowtimeId = null;
 let currentPosSeats = [];
 let lastBookingCode = null;
@@ -345,11 +357,11 @@ async function selectPosShowtime(el) {
     document.getElementById('posShowtimeInfo').innerHTML = `
         <div class="d-flex align-items-center justify-content-between">
             <div>
-                <strong class="text-dark fs-6">${el.dataset.movieTitle}</strong>
-                <span class="badge bg-danger ms-2">${el.dataset.format || '2D'}</span>
+                <strong class="text-dark fs-6">${escPosHtml(el.dataset.movieTitle)}</strong>
+                <span class="badge bg-danger ms-2">${escPosHtml(el.dataset.format || '2D')}</span>
             </div>
             <div class="text-muted small">
-                <i class="fa-regular fa-clock text-danger me-1"></i>${el.dataset.time} • ${el.dataset.roomName}
+                <i class="fa-regular fa-clock text-danger me-1"></i>${escPosHtml(el.dataset.time)} • ${escPosHtml(el.dataset.roomName)}
             </div>
         </div>
     `;
@@ -530,11 +542,11 @@ async function handlePosCheckout() {
             const tktListEl = document.getElementById('posSuccessTicketsList');
             if (tktListEl && data.tickets && data.tickets.length > 0) {
                 tktListEl.innerHTML = `
-                    <div class="small fw-bold text-dark mb-2"><i class="fa-solid fa-ticket text-danger me-1"></i> Danh Sách Ghế & Mã Vé (${data.tickets.length} vé):</div>
+                    <div class="small fw-bold text-dark mb-2"><i class="fa-solid fa-ticket text-danger me-1"></i> Danh Sách Ghế & Mã Vé (${Number(data.tickets.length)} vé):</div>
                     ${data.tickets.map(t => `
                         <div class="d-flex justify-content-between align-items-center py-1 border-bottom border-light">
-                            <div><span class="badge bg-danger me-2">${t.seat_code}</span> <span class="small text-muted">Mã vé:</span></div>
-                            <code class="text-dark small fw-bold">${t.ticket_code}</code>
+                            <div><span class="badge bg-danger me-2">${escPosHtml(t.seat_code)}</span> <span class="small text-muted">Mã vé:</span></div>
+                            <code class="text-dark small fw-bold">${escPosHtml(t.ticket_code)}</code>
                         </div>
                     `).join('')}
                 `;
@@ -595,6 +607,79 @@ function onPosPaymentMethodChange() {
     if (btn) {
         btn.style.display = (method === 'mbbank_qr') ? 'block' : 'none';
     }
+}
+
+function pruneExpiredPosShowtimes() {
+    const nowMs = Date.now() + posServerOffsetMs;
+    const cards = document.querySelectorAll('#posShowtimesList .showtime-card');
+    if (cards.length === 0) return;
+
+    let removedSelected = false;
+    let changed = false;
+    cards.forEach(card => {
+        const startMs = Number(card.dataset.startMs);
+        if (Number.isFinite(startMs) && startMs <= nowMs) {
+            if (currentPosShowtimeId && String(card.dataset.showtimeId) === String(currentPosShowtimeId)) {
+                removedSelected = true;
+            }
+            card.remove();
+            changed = true;
+        }
+    });
+
+    if (!changed) return;
+
+    const remaining = document.querySelectorAll('#posShowtimesList .showtime-card').length;
+    const countEl = document.getElementById('posShowtimesCount');
+    if (countEl) countEl.innerText = String(remaining);
+
+    if (remaining === 0) {
+        const listEl = document.getElementById('posShowtimesList');
+        if (listEl) {
+            listEl.innerHTML = `
+                <div class="text-secondary text-center py-5">
+                    <i class="fa-solid fa-calendar-xmark fs-2 text-muted mb-2"></i>
+                    <div>Đã hết suất chiếu sắp tới trong ngày tại cơ sở này</div>
+                </div>
+            `;
+        }
+    }
+
+    if (removedSelected) {
+        currentPosShowtimeId = null;
+        currentPosSeats = [];
+        const infoEl = document.getElementById('posShowtimeInfo');
+        if (infoEl) {
+            infoEl.innerHTML = '<span class="text-danger fw-bold"><i class="fa-solid fa-clock me-1"></i>Suất chiếu vừa chọn đã tới giờ chiếu và tự ẩn. Vui lòng chọn suất chiếu khác!</span>';
+        }
+        const seatArea = document.getElementById('posSeatMapArea');
+        if (seatArea) {
+            seatArea.innerHTML = '<div class="text-secondary py-5"><div>Vui lòng chọn suất chiếu khác bên trái</div></div>';
+        }
+        if (typeof updatePosSummary === 'function') updatePosSummary();
+    }
+}
+
+pruneExpiredPosShowtimes();
+setInterval(pruneExpiredPosShowtimes, 15000);
+
+if (typeof EventSource !== 'undefined') {
+    const posEs = new EventSource('/staff/api/showtimes/stream');
+    posEs.onmessage = (evt) => {
+        try {
+            const payload = JSON.parse(evt.data);
+            if (!payload || !payload.type || payload.type === 'connected') return;
+            if (currentPosSeats.length === 0) {
+                window.location.reload();
+            } else {
+                const notice = document.getElementById('posLiveUpdateNotice');
+                if (notice) {
+                    notice.classList.remove('d-none');
+                    notice.classList.add('d-flex');
+                }
+            }
+        } catch (e) {}
+    };
 }
 </script>
 

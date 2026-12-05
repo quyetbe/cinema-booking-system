@@ -4,7 +4,7 @@
     <footer>
         <div class="container">
             <div class="row g-4 mb-4">
-                <div class="col-lg-4 col-md-6">
+                <div class="col-lg-6 col-md-6">
                     <h5 class="fw-bold d-flex align-items-center gap-2 mb-3 text-dark">
                         <div class="bg-danger text-white rounded-2 px-2 py-1 fs-6">
                             <i class="fa-solid fa-film"></i>
@@ -21,7 +21,7 @@
                     </div>
                 </div>
 
-                <div class="col-lg-4 col-md-6">
+                <div class="col-lg-6 col-md-6">
                     <h6 class="fw-bold mb-3 text-dark text-uppercase" style="font-size: 0.9rem; letter-spacing: 0.5px;">ĐỒ ÁN CHUYÊN NGÀNH CÔNG NGHỆ PHẦN MỀM</h6>
                     <ul class="list-unstyled small text-secondary">
                         <li class="mb-2"><strong class="text-dark">Lớp học phần:</strong> Đồ án chuyên ngành CNPM-1-1-26(N05)</li>
@@ -30,28 +30,6 @@
                         <li class="mb-1 ms-3"><i class="fa-solid fa-circle-check me-2 text-danger"></i> Nguyễn Mạnh Quyết (MSV: 20231053)</li>
                         <li class="mb-1 ms-3"><i class="fa-solid fa-circle-check me-2 text-danger"></i> Hà Thái Bảo (MSV: 20231045)</li>
                     </ul>
-                </div>
-
-                <div class="col-lg-4 col-md-12">
-                    <h6 class="fw-bold mb-3 text-dark text-uppercase" style="font-size: 0.9rem; letter-spacing: 0.5px;">TÀI KHOẢN MẪU ĐĂNG NHẬP (4 VAI TRÒ)</h6>
-                    <div class="card bg-white border p-3 small shadow-sm rounded-3">
-                        <div class="d-flex justify-content-between align-items-center mb-2 pb-2 border-bottom">
-                            <div><span class="badge bg-danger me-1">Admin</span> <code class="text-dark">admin@cinema.com</code></div>
-                            <span class="badge bg-light text-secondary border">admin123</span>
-                        </div>
-                        <div class="d-flex justify-content-between align-items-center mb-2 pb-2 border-bottom">
-                            <div><span class="badge bg-primary me-1">Manager</span> <code class="text-dark">manager@cinema.com</code></div>
-                            <span class="badge bg-light text-secondary border">manager123</span>
-                        </div>
-                        <div class="d-flex justify-content-between align-items-center mb-2 pb-2 border-bottom">
-                            <div><span class="badge bg-warning text-dark me-1">Staff</span> <code class="text-dark">staff@cinema.com</code></div>
-                            <span class="badge bg-light text-secondary border">staff123</span>
-                        </div>
-                        <div class="d-flex justify-content-between align-items-center">
-                            <div><span class="badge bg-success me-1">Client</span> <code class="text-dark">client@cinema.com</code></div>
-                            <span class="badge bg-light text-secondary border">client123</span>
-                        </div>
-                    </div>
                 </div>
             </div>
 
@@ -71,5 +49,24 @@
 
     <!-- Modal & Script Chọn Cụm Rạp (10 Cơ Sở Hà Nội & TP.HCM) -->
     <%- include('../partials/cinema-modal') %>
+
+    <script>
+    document.addEventListener('click', function (e) {
+        const btn = e.target.closest('[data-toggle-password]');
+        if (!btn) return;
+        const group = btn.closest('.input-group');
+        const input = group ? group.querySelector('input[type="password"], input[type="text"]') : null;
+        if (!input) return;
+        const isHidden = input.type === 'password';
+        input.type = isHidden ? 'text' : 'password';
+        const icon = btn.querySelector('i');
+        if (icon) {
+            icon.classList.toggle('fa-eye', !isHidden);
+            icon.classList.toggle('fa-eye-slash', isHidden);
+        }
+        btn.setAttribute('aria-label', isHidden ? 'Ẩn mật khẩu' : 'Hiển thị mật khẩu');
+        btn.setAttribute('title', isHidden ? 'Ẩn mật khẩu' : 'Hiển thị mật khẩu');
+    });
+    </script>
 </body>
 </html>

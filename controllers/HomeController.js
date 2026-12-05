@@ -5,25 +5,17 @@ const { query } = require('../database/db');
 class HomeController {
     static async index(req, res) {
         try {
-            const nowShowing = await Movie.getNowShowing();
-            const comingSoon = await Movie.getComingSoon();
-
-            // Lấy danh sách suất chiếu hôm nay theo giờ địa phương (tránh lệch múi giờ UTC)
+            // Lấy danh sách suất chiếu sắp tới hôm nay theo giờ địa phương (không hiện suất đã qua giờ)
             const nowLocal = new Date();
             const pad = (n) => String(n).padStart(2, '0');
             const todayStr = `${nowLocal.getFullYear()}-${pad(nowLocal.getMonth() + 1)}-${pad(nowLocal.getDate())}`;
+            const nowLocalStr = `${todayStr} ${pad(nowLocal.getHours())}:${pad(nowLocal.getMinutes())}:${pad(nowLocal.getSeconds())}`;
+            const bounds = Showtime.getDayBounds(todayStr);
             const rawCinemaId = req.query.cinema_id || req.cookies.selectedCinemaId || null;
             const selectedCinemaId = rawCinemaId ? Number(rawCinemaId) : null;
 
-            let todayShowtimes = [];
-            let currentCinema = null;
-
-            if (selectedCinemaId) {
-                const cinRows = await query('SELECT * FROM cinemas WHERE id = ?', [selectedCinemaId]);
-                if (cinRows.length > 0) currentCinema = cinRows[0];
-
-                // Khi đã chọn cơ sở rạp -> CHỈ hiển thị đúng suất chiếu của cơ sở đó (không trộn suất chiếu của cơ sở khác)
-                todayShowtimes = await query(`
+            const showtimesSql = selectedCinemaId
+                ? `
                     SELECT st.*, m.title as movie_title, m.poster_url, m.age_rating, m.duration,
                            r.room_name, r.screen_type, r.cinema_id,
                            c.name as cinema_name, c.city as cinema_city, c.district as cinema_district
@@ -31,13 +23,11 @@ class HomeController {
                     JOIN movies m ON st.movie_id = m.id
                     JOIN rooms r ON st.room_id = r.id
                     LEFT JOIN cinemas c ON r.cinema_id = c.id
-                    WHERE DATE(st.start_time) = DATE(?) AND st.status = 'scheduled' AND r.cinema_id = ?
+                    WHERE st.status = 'scheduled' AND st.start_time > ? AND st.start_time < ? AND r.cinema_id = ?
                     ORDER BY st.start_time ASC
                     LIMIT 16
-                `, [todayStr, selectedCinemaId]);
-            } else {
-                // Chỉ hiện toàn hệ thống khi người dùng CHƯA chọn cơ sở nào
-                todayShowtimes = await query(`
+                `
+                : `
                     SELECT st.*, m.title as movie_title, m.poster_url, m.age_rating, m.duration,
                            r.room_name, r.screen_type, r.cinema_id,
                            c.name as cinema_name, c.city as cinema_city, c.district as cinema_district
@@ -45,11 +35,22 @@ class HomeController {
                     JOIN movies m ON st.movie_id = m.id
                     JOIN rooms r ON st.room_id = r.id
                     LEFT JOIN cinemas c ON r.cinema_id = c.id
-                    WHERE DATE(st.start_time) = DATE(?) AND st.status = 'scheduled'
+                    WHERE st.status = 'scheduled' AND st.start_time > ? AND st.start_time < ?
                     ORDER BY st.start_time ASC
                     LIMIT 16
-                `, [todayStr]);
-            }
+                `;
+            const showtimesParams = selectedCinemaId
+                ? [nowLocalStr, bounds.end, selectedCinemaId]
+                : [nowLocalStr, bounds.end];
+
+            const [nowShowing, comingSoon, cinRows, todayShowtimes] = await Promise.all([
+                Movie.getNowShowing(),
+                Movie.getComingSoon(),
+                selectedCinemaId ? query('SELECT * FROM cinemas WHERE id = ?', [selectedCinemaId]) : Promise.resolve([]),
+                query(showtimesSql, showtimesParams)
+            ]);
+
+            const currentCinema = cinRows.length > 0 ? cinRows[0] : null;
 
             res.render('client/home', {
                 title: 'CINESTAR - Hệ Thống Đặt Vé Xem Phim & Quản Lý Suất Chiếu Trực Tuyến',
@@ -58,6 +59,7 @@ class HomeController {
                 todayShowtimes,
                 todayStr,
                 currentCinema,
+                serverNowMs: Date.now(),
                 welcome: req.query.welcome || null
             });
         } catch (err) {

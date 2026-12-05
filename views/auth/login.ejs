@@ -45,6 +45,9 @@
                                     <i class="fa-solid fa-lock"></i>
                                 </span>
                                 <input type="password" name="password" id="inputPassword" class="form-control" placeholder="••••••••" required>
+                                <button type="button" class="btn btn-outline-secondary" data-toggle-password aria-label="Hiển thị mật khẩu" title="Hiển thị mật khẩu">
+                                    <i class="fa-solid fa-eye"></i>
+                                </button>
                             </div>
                             <div class="form-text small text-muted">
                                 <i class="fa-solid fa-shield-halved text-warning me-1"></i> Tài khoản sẽ tự động bị khóa nếu nhập sai mật khẩu quá 5 lần.
@@ -55,39 +58,6 @@
                             <i class="fa-solid fa-right-to-bracket me-2"></i> <%= isAdminPortal ? 'Đăng Nhập Quản Trị' : 'Đăng Nhập' %>
                         </button>
                     </form>
-
-                    <!-- Nút Đăng nhập Nhanh cho Giảng viên / Người kiểm thử (Demo 1-Click) -->
-                    <div class="border-top pt-3 mt-3">
-                        <div class="text-center text-muted small fw-bold mb-2">
-                            <i class="fa-solid fa-bolt text-warning me-1"></i> CHỌN NHANH TÀI KHOẢN DEMO:
-                        </div>
-                        <div class="d-grid gap-2">
-                            <% if (isAdminPortal) { %>
-                                <button type="button" class="btn btn-outline-danger btn-sm text-start" onclick="fillDemo('admin@cinema.com', 'admin123')">
-                                    <i class="fa-solid fa-shield-halved me-1"></i> <strong>Admin:</strong> admin@cinema.com (Duyệt đơn & Cấu hình)
-                                </button>
-                                <button type="button" class="btn btn-outline-primary btn-sm text-start" onclick="fillDemo('manager@cinema.com', 'manager123')">
-                                    <i class="fa-solid fa-chart-line me-1"></i> <strong>Manager:</strong> manager@cinema.com (Quản lý rạp)
-                                </button>
-                                <button type="button" class="btn btn-outline-warning text-dark btn-sm text-start" onclick="fillDemo('staff@cinema.com', 'staff123')">
-                                    <i class="fa-solid fa-cash-register me-1"></i> <strong>Staff:</strong> staff@cinema.com (Bán POS & Soát vé)
-                                </button>
-                            <% } else { %>
-                                <button type="button" class="btn btn-outline-success btn-sm text-start" onclick="fillDemo('client@cinema.com', 'client123')">
-                                    <i class="fa-solid fa-user me-1"></i> <strong>Client:</strong> client@cinema.com (Khách hàng đặt vé)
-                                </button>
-                                <button type="button" class="btn btn-outline-danger btn-sm text-start" onclick="fillDemo('admin@cinema.com', 'admin123')">
-                                    <i class="fa-solid fa-shield-halved me-1"></i> <strong>Admin:</strong> admin@cinema.com (Quản trị viên)
-                                </button>
-                                <button type="button" class="btn btn-outline-primary btn-sm text-start" onclick="fillDemo('manager@cinema.com', 'manager123')">
-                                    <i class="fa-solid fa-chart-line me-1"></i> <strong>Manager:</strong> manager@cinema.com (Quản lý rạp)
-                                </button>
-                                <button type="button" class="btn btn-outline-warning text-dark btn-sm text-start" onclick="fillDemo('staff@cinema.com', 'staff123')">
-                                    <i class="fa-solid fa-cash-register me-1"></i> <strong>Staff:</strong> staff@cinema.com (Nhân viên bán & soát vé)
-                                </button>
-                            <% } %>
-                        </div>
-                    </div>
 
                     <div class="border-top pt-3 mt-3 text-center small">
                         <% const inProd = typeof isProd !== 'undefined' && isProd; %>
@@ -109,12 +79,5 @@
         </div>
     </div>
 </div>
-
-<script>
-function fillDemo(email, pass) {
-    document.getElementById('inputEmail').value = email;
-    document.getElementById('inputPassword').value = pass;
-}
-</script>
 
 <%- include('../layouts/footer') %>

@@ -265,6 +265,12 @@ h1, h2, h3, h4, h5, h6, .h1, .h2, .h3, .h4, .h5, .h6 {
     padding: 14px 18px;
 }
 
+.card-header.bg-dark {
+    background-color: #1e293b !important;
+    border-bottom-color: #334155 !important;
+    color: #ffffff !important;
+}
+
 .card-body {
     background-color: transparent !important;
     color: var(--text-body) !important;

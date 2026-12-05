@@ -16,7 +16,7 @@ router.post('/bookings/:id/cancel', requireAdminOrManager, AdminController.cance
 router.use(requireRole(['admin']));
 
 // Quản lý người dùng & Phân quyền RBAC
-router.get('/', (req, res) => res.redirect('/admin/users'));
+router.get('/', (req, res) => res.redirect('/manager/dashboard'));
 router.get('/users', AdminController.users);
 router.get('/users/create', AdminController.createUserForm);
 router.post('/users/create', AdminController.storeUser);

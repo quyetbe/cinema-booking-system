@@ -163,13 +163,15 @@ function requireRole(roles = []) {
         }
 
         const userRole = adminUser.role_name;
-        // Quản trị viên (admin) luôn có quyền truy cập tất cả
-        if (userRole === 'admin') {
+        if (Array.isArray(roles) ? roles.includes(userRole) : roles === userRole) {
             return next();
         }
 
-        if (Array.isArray(roles) ? roles.includes(userRole) : roles === userRole) {
-            return next();
+        if (req.xhr || (req.path && req.path.startsWith('/api/'))) {
+            return res.status(403).json({
+                success: false,
+                message: 'Tài khoản của bạn không có quyền truy cập khu vực này!'
+            });
         }
 
         return res.status(403).render('auth/forbidden', {

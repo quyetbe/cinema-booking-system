@@ -12,7 +12,16 @@ function emitBookingEvent(type, payload) {
     });
 }
 
+function emitShowtimeEvent(type, payload) {
+    bookingEvents.emit('showtime_change', {
+        type,
+        timestamp: Date.now(),
+        ...payload
+    });
+}
+
 module.exports = {
     bookingEvents,
-    emitBookingEvent
+    emitBookingEvent,
+    emitShowtimeEvent
 };

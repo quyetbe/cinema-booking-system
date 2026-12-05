@@ -22,7 +22,7 @@
             <div>
                 <div class="text-secondary small fw-bold text-uppercase mb-1">Doanh Thu Hôm Nay</div>
                 <div class="fs-4 fw-extrabold text-warning"><%= Number(stats.todayRevenue).toLocaleString('vi-VN') %> đ</div>
-                <div class="small text-secondary mt-1"><i class="fa-solid fa-calendar-day me-1"></i> Hôm nay</div>
+                <div class="small text-secondary mt-1"><i class="fa-solid fa-calendar-days me-1 text-danger"></i> Tháng <%= stats.currentMonthLabel || '' %>: <strong class="text-dark"><%= Number(stats.monthRevenue || 0).toLocaleString('vi-VN') %> đ</strong> (<%= stats.monthBookings || 0 %> đơn)</div>
             </div>
             <div class="stat-icon icon-yellow">
                 <i class="fa-solid fa-coins"></i>
@@ -61,12 +61,18 @@
 
 <!-- Biểu Đồ Thống Kê (Chart.js) -->
 <div class="row g-4 mb-4">
-    <!-- Biểu đồ doanh thu 7 ngày -->
+    <!-- Biểu đồ doanh thu 7 ngày / theo tháng -->
     <div class="col-lg-8">
         <div class="card bg-card border-secondary p-4 rounded-4 shadow h-100">
-            <h5 class="text-white fw-bold mb-3 d-flex align-items-center justify-content-between">
-                <span><i class="fa-solid fa-chart-column text-danger me-2"></i> Doanh Thu 7 Ngày Gần Nhất</span>
-                <span class="badge bg-dark border border-secondary text-secondary small">VND</span>
+            <h5 class="text-white fw-bold mb-3 d-flex align-items-center justify-content-between flex-wrap gap-2">
+                <span><i class="fa-solid fa-chart-column text-danger me-2"></i> <span id="revenueChartTitle">Doanh Thu 7 Ngày Gần Nhất</span></span>
+                <div class="d-flex align-items-center gap-2 flex-wrap">
+                    <div class="btn-group btn-group-sm" role="group" aria-label="Chế độ xem doanh thu">
+                        <button type="button" class="btn btn-danger fw-semibold" id="btnRevDays" onclick="switchRevenueChart('days')">7 Ngày</button>
+                        <button type="button" class="btn btn-outline-secondary fw-semibold" id="btnRevMonths" onclick="switchRevenueChart('months')">Theo Tháng</button>
+                    </div>
+                    <span class="badge bg-dark border border-secondary text-secondary small">VND</span>
+                </div>
             </h5>
             <div style="height: 280px;">
                 <canvas id="revenueChart"></canvas>
@@ -182,20 +188,25 @@
 </div>
 
 <!-- Chart Scripts -->
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 <script>
-// 1. Biểu đồ Doanh thu 7 ngày
-const revenueData = <%- JSON.stringify(stats.revenueByDays || []) %>;
-const dates = revenueData.map(d => (d.date_str && typeof d.date_str === 'string' ? d.date_str.split('-').slice(1).join('/') : String(d.date_str || '')));
-const revenues = revenueData.map(d => d.revenue);
+// 1. Biểu đồ Doanh thu 7 ngày / 12 tháng gần nhất
+const revenueData = <%- JSON.stringify(stats.revenueByDays || []).replace(/</g, '\\u003c') %>;
+const revenueMonthData = <%- JSON.stringify(stats.revenueByMonths || []).replace(/</g, '\\u003c') %>;
+const dayLabels = revenueData.map(d => (d.date_str && typeof d.date_str === 'string' ? d.date_str.split('-').slice(1).join('/') : String(d.date_str || '')));
+const dayRevenues = revenueData.map(d => d.revenue);
+const monthLabels = revenueMonthData.map(m => m.label || m.month_str);
+const monthRevenues = revenueMonthData.map(m => m.revenue);
+let currentRevenueMode = 'days';
 
 const ctxRev = document.getElementById('revenueChart').getContext('2d');
-new Chart(ctxRev, {
+const revenueChart = new Chart(ctxRev, {
     type: 'bar',
     data: {
-        labels: dates,
+        labels: dayLabels,
         datasets: [{
             label: 'Doanh thu (VND)',
-            data: revenues,
+            data: dayRevenues,
             backgroundColor: 'rgba(229, 9, 20, 0.75)',
             borderColor: '#e50914',
             borderWidth: 1,
@@ -206,24 +217,61 @@ new Chart(ctxRev, {
         responsive: true,
         maintainAspectRatio: false,
         plugins: {
-            legend: { display: false }
+            legend: { display: false },
+            tooltip: {
+                callbacks: {
+                    label: function(context) {
+                        const list = currentRevenueMode === 'months' ? revenueMonthData : revenueData;
+                        const item = list[context.dataIndex];
+                        const countText = item ? ` (${item.booking_count || 0} đơn)` : '';
+                        return `${Number(context.parsed.y || 0).toLocaleString('vi-VN')} đ${countText}`;
+                    }
+                }
+            }
         },
         scales: {
             y: {
                 beginAtZero: true,
-                grid: { color: 'rgba(255, 255, 255, 0.05)' },
-                ticks: { color: '#9ca3af' }
+                grid: { color: 'rgba(15, 23, 42, 0.06)' },
+                ticks: {
+                    color: '#64748b',
+                    callback: function(value) {
+                        return Number(value).toLocaleString('vi-VN');
+                    }
+                }
             },
             x: {
                 grid: { display: false },
-                ticks: { color: '#9ca3af' }
+                ticks: { color: '#64748b' }
             }
         }
     }
 });
 
+function switchRevenueChart(mode) {
+    currentRevenueMode = mode === 'months' ? 'months' : 'days';
+    const isMonths = currentRevenueMode === 'months';
+    const titleEl = document.getElementById('revenueChartTitle');
+    const btnDays = document.getElementById('btnRevDays');
+    const btnMonths = document.getElementById('btnRevMonths');
+
+    revenueChart.data.labels = isMonths ? monthLabels : dayLabels;
+    revenueChart.data.datasets[0].data = isMonths ? monthRevenues : dayRevenues;
+    revenueChart.data.datasets[0].backgroundColor = isMonths ? 'rgba(37, 99, 235, 0.8)' : 'rgba(229, 9, 20, 0.75)';
+    revenueChart.data.datasets[0].borderColor = isMonths ? '#2563eb' : '#e50914';
+    revenueChart.update();
+
+    if (titleEl) {
+        titleEl.textContent = isMonths ? 'Doanh Thu 12 Tháng Gần Nhất' : 'Doanh Thu 7 Ngày Gần Nhất';
+    }
+    if (btnDays && btnMonths) {
+        btnDays.className = isMonths ? 'btn btn-outline-secondary fw-semibold' : 'btn btn-danger fw-semibold';
+        btnMonths.className = isMonths ? 'btn btn-danger fw-semibold' : 'btn btn-outline-secondary fw-semibold';
+    }
+}
+
 // 2. Biểu đồ loại ghế
-const seatTypeData = <%- JSON.stringify(stats.seatTypeStats || []) %>;
+const seatTypeData = <%- JSON.stringify(stats.seatTypeStats || []).replace(/</g, '\\u003c') %>;
 const seatLabels = seatTypeData.map(s => s.seat_type.toUpperCase());
 const seatCounts = seatTypeData.map(s => s.count);
 

@@ -88,7 +88,10 @@ class AdminController {
             });
             res.redirect('/admin/users?success=' + encodeURIComponent('Cập nhật tài khoản thành công!'));
         } catch (err) {
-            res.redirect('/admin/users?error=' + encodeURIComponent('Lỗi cập nhật: ' + err.message));
+            const msg = process.env.NODE_ENV === 'production'
+                ? 'Không thể cập nhật tài khoản!'
+                : 'Lỗi cập nhật: ' + err.message;
+            res.redirect('/admin/users?error=' + encodeURIComponent(msg));
         }
     }
 
@@ -183,7 +186,10 @@ class AdminController {
 
             res.redirect('/admin/settings?success=' + encodeURIComponent('Lưu cấu hình hệ thống & thanh toán thành công!'));
         } catch (err) {
-            res.redirect('/admin/settings?error=' + encodeURIComponent(err.message));
+            const msg = process.env.NODE_ENV === 'production'
+                ? 'Không thể lưu cấu hình hệ thống lúc này!'
+                : err.message;
+            res.redirect('/admin/settings?error=' + encodeURIComponent(msg));
         }
     }
 
@@ -307,10 +313,13 @@ class AdminController {
             return res.redirect(`${returnBase}?success=` + encodeURIComponent(result.message) + qs);
         } catch (err) {
             console.error('Lỗi xác nhận thanh toán:', err);
+            const errMsg = process.env.NODE_ENV === 'production'
+                ? 'Không thể xác nhận thanh toán lúc này. Vui lòng thử lại!'
+                : 'Lỗi xác nhận thanh toán: ' + err.message;
             if (wantsJson) {
-                return res.status(500).json({ success: false, message: 'Lỗi xác nhận thanh toán: ' + err.message });
+                return res.status(500).json({ success: false, message: errMsg });
             }
-            return res.redirect('/admin/approvals?error=' + encodeURIComponent('Lỗi xác nhận thanh toán: ' + err.message));
+            return res.redirect('/admin/approvals?error=' + encodeURIComponent(errMsg));
         }
     }
 
@@ -341,10 +350,13 @@ class AdminController {
             return res.redirect(`${returnBase}?success=` + encodeURIComponent(result.message) + qs);
         } catch (err) {
             console.error('Lỗi hủy đơn hàng:', err);
+            const errMsg = process.env.NODE_ENV === 'production'
+                ? 'Không thể hủy đơn hàng lúc này. Vui lòng thử lại!'
+                : 'Lỗi hủy đơn hàng: ' + err.message;
             if (wantsJson) {
-                return res.status(500).json({ success: false, message: 'Lỗi hủy đơn hàng: ' + err.message });
+                return res.status(500).json({ success: false, message: errMsg });
             }
-            return res.redirect('/admin/approvals?error=' + encodeURIComponent('Lỗi hủy đơn hàng: ' + err.message));
+            return res.redirect('/admin/approvals?error=' + encodeURIComponent(errMsg));
         }
     }
 }

@@ -8,6 +8,25 @@ const QRCode = require('qrcode');
 const { getSystemSettings, getEnabledPaymentMethods, isAutoPaymentMethod } = require('../services/paymentConfig');
 const { bookingEvents } = require('../services/bookingEvents');
 
+const isProd = process.env.NODE_ENV === 'production';
+
+function hasAnyLogin(req) {
+    return Boolean((req.session && (req.session.adminUser || req.session.clientUser)) || req.currentUser);
+}
+
+function canAccessBooking(req, booking) {
+    if (!booking) return false;
+    const adminUser = req.session && req.session.adminUser;
+    if (adminUser && ['admin', 'manager', 'staff'].includes(adminUser.role_name)) {
+        return true;
+    }
+    const clientUser = (req.session && req.session.clientUser) || req.currentUser;
+    if (clientUser && booking.user_id != null && Number(booking.user_id) === Number(clientUser.id)) {
+        return true;
+    }
+    return false;
+}
+
 class BookingController {
     // 1. Sơ đồ chọn ghế ngồi trực quan theo phòng
     static async selectSeats(req, res) {
@@ -15,10 +34,10 @@ class BookingController {
             const showtimeId = req.params.showtimeId;
             const showtime = await Showtime.findById(showtimeId);
 
-            if (!showtime) {
+            if (!showtime || showtime.status !== 'scheduled' || new Date(showtime.start_time) <= new Date()) {
                 return res.status(404).render('client/404', {
                     title: 'Không Tìm Thấy Suất Chiếu',
-                    message: 'Suất chiếu này không tồn tại hoặc đã bị hủy.'
+                    message: 'Suất chiếu này đã qua giờ chiếu hoặc đã bị hủy.'
                 });
             }
 
@@ -73,6 +92,14 @@ class BookingController {
                 return res.status(400).json({
                     success: false,
                     message: 'Mỗi lần đặt vé chỉ được chọn tối đa 8 ghế để tránh chiếm dụng chỗ!'
+                });
+            }
+
+            const showtime = await Showtime.findById(showtimeId);
+            if (!showtime || showtime.status !== 'scheduled' || new Date(showtime.start_time) <= new Date()) {
+                return res.status(400).json({
+                    success: false,
+                    message: 'Suất chiếu này đã qua giờ chiếu hoặc đã bị hủy!'
                 });
             }
 
@@ -141,7 +168,22 @@ class BookingController {
     // Lưu combo vào session và chuyển sang thanh toán
     static saveCombosAndProceed(req, res) {
         const showtimeId = req.params.showtimeId;
-        const combos = req.body.combos ? JSON.parse(req.body.combos) : [];
+        let combos = [];
+        if (req.body.combos) {
+            try {
+                const parsed = typeof req.body.combos === 'string' ? JSON.parse(req.body.combos) : req.body.combos;
+                if (Array.isArray(parsed)) {
+                    combos = parsed
+                        .map(c => ({
+                            id: parseInt(c && c.id, 10),
+                            quantity: parseInt(c && c.quantity, 10)
+                        }))
+                        .filter(c => Number.isInteger(c.id) && c.id > 0 && Number.isInteger(c.quantity) && c.quantity >= 1 && c.quantity <= 50);
+                }
+            } catch (e) {
+                combos = [];
+            }
+        }
 
         if (req.session.bookingData) {
             req.session.bookingData.combos = combos;
@@ -266,6 +308,12 @@ class BookingController {
             return res.redirect('/');
         }
 
+        const showtime = await Showtime.findById(showtime_id);
+        if (!showtime || showtime.status !== 'scheduled' || new Date(showtime.start_time) <= new Date()) {
+            delete req.session.bookingData;
+            return res.redirect(showtime ? `/movies/${showtime.movie_id}` : '/');
+        }
+
         // Kiểm tra hết hạn giữ ghế
         const now = new Date();
         if (now > new Date(bookingData.lockExpiresAt)) {
@@ -314,12 +362,13 @@ class BookingController {
         const comboList = [];
         if (bookingData.combos && Array.isArray(bookingData.combos)) {
             for (const c of bookingData.combos) {
-                if (c.quantity > 0) {
+                const qty = parseInt(c && c.quantity, 10);
+                if (Number.isInteger(qty) && qty >= 1 && qty <= 50) {
                     const comboObj = await Combo.findById(c.id);
                     if (comboObj) {
                         comboList.push({
                             id: comboObj.id,
-                            quantity: c.quantity,
+                            quantity: qty,
                             price: comboObj.price
                         });
                     }
@@ -357,6 +406,11 @@ class BookingController {
     // 6. Vé điện tử & Hiển thị mã QR Code
     static async ticketSuccess(req, res) {
         try {
+            if (!hasAnyLogin(req)) {
+                req.session.returnTo = req.originalUrl;
+                return res.redirect('/auth/login?redirect=' + encodeURIComponent(req.originalUrl));
+            }
+
             const bookingCode = req.params.bookingCode;
             const booking = await Booking.findByCode(bookingCode);
 
@@ -364,6 +418,13 @@ class BookingController {
                 return res.status(404).render('client/404', {
                     title: 'Không Tìm Thấy Vé',
                     message: 'Không tìm thấy thông tin đơn đặt vé!'
+                });
+            }
+
+            if (!canAccessBooking(req, booking)) {
+                return res.status(403).render('auth/forbidden', {
+                    title: '403 - Không Có Quyền Truy Cập',
+                    message: 'Bạn không có quyền xem thông tin đơn vé này!'
                 });
             }
 
@@ -382,7 +443,9 @@ class BookingController {
             console.error('Lỗi vé điện tử:', err);
             res.status(500).render('client/404', {
                 title: '500 - Lỗi',
-                message: 'Không thể xem vé: ' + err.message
+                message: isProd
+                    ? 'Không thể tải thông tin vé lúc này. Vui lòng thử lại sau!'
+                    : 'Không thể xem vé: ' + err.message
             });
         }
     }
@@ -411,9 +474,15 @@ class BookingController {
     // 8. API JSON kiểm tra trạng thái đơn hàng thời gian thực (cho Client không cần reload)
     static async apiBookingStatus(req, res) {
         try {
+            if (!hasAnyLogin(req)) {
+                return res.status(401).json({ success: false, message: 'Vui lòng đăng nhập!' });
+            }
             const booking = await Booking.findByCode(req.params.bookingCode);
             if (!booking) {
                 return res.status(404).json({ success: false, message: 'Không tìm thấy đơn hàng!' });
+            }
+            if (!canAccessBooking(req, booking)) {
+                return res.status(403).json({ success: false, message: 'Không có quyền truy cập đơn hàng này!' });
             }
             return res.json({
                 success: true,
@@ -426,13 +495,32 @@ class BookingController {
                 confirmed_by_name: booking.confirmed_by_name || null
             });
         } catch (err) {
-            return res.status(500).json({ success: false, message: err.message });
+            console.error('Lỗi apiBookingStatus:', err);
+            return res.status(500).json({
+                success: false,
+                message: isProd ? 'Không thể kiểm tra trạng thái đơn hàng!' : err.message
+            });
         }
     }
 
     // 9. SSE Stream thời gian thực cho trang chi tiết vé (/booking/success/:bookingCode)
-    static apiBookingStream(req, res) {
+    static async apiBookingStream(req, res) {
+        if (!hasAnyLogin(req)) {
+            return res.status(401).end();
+        }
         const targetCode = req.params.bookingCode;
+        try {
+            const booking = await Booking.findByCode(targetCode);
+            if (!booking) {
+                return res.status(404).end();
+            }
+            if (!canAccessBooking(req, booking)) {
+                return res.status(403).end();
+            }
+        } catch (err) {
+            return res.status(500).end();
+        }
+
         res.setHeader('Content-Type', 'text/event-stream');
         res.setHeader('Cache-Control', 'no-cache, no-transform');
         res.setHeader('Connection', 'keep-alive');

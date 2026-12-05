@@ -163,7 +163,7 @@ async function runAutomatedTests() {
         await run(`UPDATE tickets SET status = 'unused', checked_in_at = NULL, checked_in_by = NULL WHERE ticket_code = ?`, [testTicketCode]);
 
         // TC12: Vé hợp lệ chưa dùng -> Soát vé thành công
-        const checkIn1 = await Ticket.checkIn(testTicketCode, 3);
+        const checkIn1 = await Ticket.checkIn(testTicketCode, 3, { allowExpired: true });
         assert.strictEqual(checkIn1.success, true, 'Soát vé hợp lệ lần 1 phải thành công');
         assert.strictEqual(checkIn1.ticket.status, 'checked_in', 'Trạng thái vé phải chuyển sang checked_in');
         console.log('  ✅ [PASS] Vé hợp lệ chưa dùng: Soát vé thành công và cập nhật trạng thái "checked_in"');

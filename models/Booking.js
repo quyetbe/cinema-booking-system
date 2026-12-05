@@ -1,4 +1,5 @@
-const { query, get, run } = require('../database/db');
+const crypto = require('crypto');
+const { pool, query, get, run } = require('../database/db');
 const QRCode = require('qrcode');
 const { emitBookingEvent } = require('../services/bookingEvents');
 const { formatPaymentMethod } = require('../services/paymentConfig');
@@ -20,6 +21,10 @@ class Booking {
         createdBy = null,
         sessionId = null
     }) {
+        if (!Array.isArray(seats) || seats.length === 0) {
+            throw new Error('Vui lòng chọn ít nhất 1 ghế để đặt vé!');
+        }
+
         // Tính tổng tiền vé
         const seatTotal = seats.reduce((sum, s) => sum + Number(s.price), 0);
         // Tính tổng tiền combo
@@ -30,36 +35,18 @@ class Booking {
         const resolvedPaymentStatus = paymentStatus || (bookingType === 'pos' ? 'paid' : 'pending');
         const resolvedBookingStatus = bookingStatus || (resolvedPaymentStatus === 'paid' ? 'confirmed' : 'pending');
 
-        // Sinh mã booking duy nhất
+        // Sinh mã booking ngẫu nhiên an toàn bằng crypto
         const datePrefix = new Date().toISOString().slice(0, 10).replace(/-/g, '');
-        const randomSuffix = Math.random().toString(36).substring(2, 8).toUpperCase();
+        const randomSuffix = crypto.randomBytes(4).toString('hex').toUpperCase();
         const bookingCode = `BKG-${datePrefix}-${randomSuffix}`;
 
-        // Bắt đầu chèn đơn đặt vé
-        const bookingRes = await run(`
-            INSERT INTO bookings (
-                booking_code, user_id, customer_name, customer_email, customer_phone,
-                showtime_id, total_amount, payment_method, payment_status, booking_status,
-                booking_type, payment_note, confirmed_by, confirmed_at, created_by
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        `, [
-            bookingCode, userId, customerName, customerEmail, customerPhone,
-            showtimeId, totalAmount, paymentMethod, resolvedPaymentStatus, resolvedBookingStatus,
-            bookingType, paymentNote,
-            resolvedPaymentStatus === 'paid' ? createdBy : null,
-            resolvedPaymentStatus === 'paid' ? new Date().toISOString().replace('T', ' ').substring(0, 19) : null,
-            createdBy
-        ]);
-        const bookingId = bookingRes.lastInsertRowid;
-
-        const createdTickets = [];
-
+        // Chuẩn bị trước QR Code trước khi mở transaction để giảm thời gian giữ lock DB
+        const preparedTickets = [];
         for (let i = 0; i < seats.length; i++) {
             const seat = seats[i];
-            const tktSuffix = Math.random().toString(36).substring(2, 6).toUpperCase();
+            const tktSuffix = crypto.randomBytes(3).toString('hex').toUpperCase();
             const ticketCode = `TKT-${datePrefix}-${seat.seat_code}-${tktSuffix}`;
-            
-            // Dữ liệu mã hóa trong QR Code
+
             const qrPayload = JSON.stringify({
                 code: ticketCode,
                 bkg: bookingCode,
@@ -67,19 +54,14 @@ class Booking {
                 st: showtimeId
             });
 
-            // Sinh ảnh QR base64 data URL
             const qrDataUrl = await QRCode.toDataURL(qrPayload, {
                 errorCorrectionLevel: 'H',
                 margin: 2,
                 width: 250
             });
 
-            await run(`
-                INSERT INTO tickets (ticket_code, booking_id, showtime_id, seat_id, price, qr_data, status)
-                VALUES (?, ?, ?, ?, ?, ?, 'unused')
-            `, [ticketCode, bookingId, showtimeId, seat.id, seat.price, qrDataUrl]);
-
-            createdTickets.push({
+            preparedTickets.push({
+                seat_id: seat.id,
                 ticket_code: ticketCode,
                 seat_code: seat.seat_code,
                 price: seat.price,
@@ -87,25 +69,87 @@ class Booking {
             });
         }
 
-        // Chèn combo nếu có
-        if (combos && combos.length > 0) {
-            for (const c of combos) {
-                if (c.quantity > 0) {
-                    const lineTotal = c.quantity * c.price;
-                    await run(`
-                        INSERT INTO booking_combos (booking_id, combo_id, quantity, unit_price, total_price)
-                        VALUES (?, ?, ?, ?, ?)
-                    `, [bookingId, c.id, c.quantity, c.price, lineTotal]);
+        const seatIds = seats.map(s => Number(s.id));
+        const conn = await pool.getConnection();
+        let bookingId;
+
+        try {
+            await conn.beginTransaction();
+
+            // Khóa kiểm tra tránh đặt trùng ghế đồng thời (Double-Booking Race Condition)
+            const [existingBooked] = await conn.query(`
+                SELECT t.seat_id
+                FROM tickets t
+                JOIN bookings b ON t.booking_id = b.id
+                WHERE t.showtime_id = ?
+                  AND t.seat_id IN (?)
+                  AND b.booking_status != 'cancelled'
+                FOR UPDATE
+            `, [showtimeId, seatIds]);
+            if (existingBooked.length > 0) {
+                throw new Error('Một hoặc nhiều ghế bạn chọn vừa được người khác đặt! Vui lòng chọn ghế khác.');
+            }
+
+            // Chèn đơn đặt vé
+            const [bookingRes] = await conn.query(`
+                INSERT INTO bookings (
+                    booking_code, user_id, customer_name, customer_email, customer_phone,
+                    showtime_id, total_amount, payment_method, payment_status, booking_status,
+                    booking_type, payment_note, confirmed_by, confirmed_at, created_by
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            `, [
+                bookingCode, userId, customerName, customerEmail, customerPhone,
+                showtimeId, totalAmount, paymentMethod, resolvedPaymentStatus, resolvedBookingStatus,
+                bookingType, paymentNote,
+                resolvedPaymentStatus === 'paid' ? createdBy : null,
+                resolvedPaymentStatus === 'paid' ? new Date().toISOString().replace('T', ' ').substring(0, 19) : null,
+                createdBy
+            ]);
+            bookingId = bookingRes.insertId;
+
+            for (const t of preparedTickets) {
+                await conn.query(`
+                    INSERT INTO tickets (ticket_code, booking_id, showtime_id, seat_id, price, qr_data, status)
+                    VALUES (?, ?, ?, ?, ?, ?, 'unused')
+                `, [t.ticket_code, bookingId, showtimeId, t.seat_id, t.price, t.qr_data]);
+            }
+
+            // Chèn combo nếu có
+            if (combos && combos.length > 0) {
+                for (const c of combos) {
+                    if (c.quantity > 0) {
+                        const lineTotal = c.quantity * c.price;
+                        await conn.query(`
+                            INSERT INTO booking_combos (booking_id, combo_id, quantity, unit_price, total_price)
+                            VALUES (?, ?, ?, ?, ?)
+                        `, [bookingId, c.id, c.quantity, c.price, lineTotal]);
+                    }
                 }
             }
+
+            // Xóa khóa ghế tạm thời của session
+            if (sessionId) {
+                await conn.query('DELETE FROM seat_locks WHERE showtime_id = ? AND session_id = ?', [showtimeId, sessionId]);
+            }
+
+            await conn.commit();
+        } catch (err) {
+            try {
+                await conn.rollback();
+            } catch (_) {}
+            throw err;
+        } finally {
+            conn.release();
         }
 
-        // Xóa khóa ghế tạm thời của session
-        if (sessionId) {
-            await run('DELETE FROM seat_locks WHERE showtime_id = ? AND session_id = ?', [showtimeId, sessionId]);
-        }
+        const createdTickets = preparedTickets.map(({ ticket_code, seat_code, price, qr_data }) => ({
+            ticket_code,
+            seat_code,
+            price,
+            qr_data
+        }));
 
-        // Phát sự kiện thời gian thực tới Admin & Manager & Client
+        // Phát sự kiện thời gian thực tới Admin & Manager & Client sau khi commit thành công
         emitBookingEvent('created', {
             bookingId,
             bookingCode,
@@ -338,62 +382,156 @@ class Booking {
 
     // Thống kê tổng hợp cho Dashboard của Manager
     static async getDashboardStats() {
-        // Tổng doanh thu & tổng vé bán
-        const totalStats = await get(`
-            SELECT 
-                COALESCE(SUM(total_amount), 0) as total_revenue,
-                COUNT(id) as total_bookings
-            FROM bookings
-            WHERE payment_status = 'paid' AND booking_status != 'cancelled'
-        `);
+        const pad = (n) => String(n).padStart(2, '0');
+        const now = new Date();
+        const todayStartDate = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+        const tomorrowStartDate = new Date(todayStartDate);
+        tomorrowStartDate.setDate(tomorrowStartDate.getDate() + 1);
 
-        // Doanh thu hôm nay
-        const todayStats = await get(`
-            SELECT 
-                COALESCE(SUM(total_amount), 0) as today_revenue,
-                COUNT(id) as today_bookings
-            FROM bookings
-            WHERE payment_status = 'paid' AND booking_status != 'cancelled'
-              AND DATE(created_at) = CURDATE()
-        `);
-
-        // Tổng số vé bán được
-        const ticketsSold = await get(`
-            SELECT COUNT(t.id) as count
-            FROM tickets t
-            JOIN bookings b ON t.booking_id = b.id
-            WHERE b.payment_status = 'paid' AND b.booking_status != 'cancelled'
-        `);
-
-        // Tỷ lệ lấp đầy rạp (%) = (Tổng vé đã bán / Tổng ghế khả dụng của các suất chiếu đang/đã mở) * 100
-        const occupancyData = await get(`
-            SELECT 
-                (SELECT COUNT(*) FROM tickets t JOIN bookings b ON t.booking_id = b.id WHERE b.booking_status != 'cancelled') as sold_tickets,
-                (SELECT COALESCE(SUM(r.total_seats), 1) FROM showtimes st JOIN rooms r ON st.room_id = r.id WHERE st.status != 'cancelled') as capacity
-        `);
-        
-        const soldCount = occupancyData ? Number(occupancyData.sold_tickets || 0) : 0;
-        const capCount = occupancyData ? Number(occupancyData.capacity || 1) : 1;
-        const occupancyRate = capCount > 0 ? Math.min(100, Math.round((soldCount / capCount) * 1000) / 10) : 0;
+        const formatDay = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+        const todayStart = `${formatDay(todayStartDate)} 00:00:00`;
+        const tomorrowStart = `${formatDay(tomorrowStartDate)} 00:00:00`;
 
         // Doanh thu theo 7 ngày gần nhất (cho Chart.js)
         const days = [];
         for (let i = 6; i >= 0; i--) {
-            const d = new Date();
+            const d = new Date(todayStartDate);
             d.setDate(d.getDate() - i);
-            const pad = (n) => String(n).padStart(2, '0');
-            days.push(`${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`);
+            days.push(formatDay(d));
         }
+        const sevenDaysStart = `${days[0]} 00:00:00`;
 
-        const rows = await query(`
-            SELECT DATE_FORMAT(created_at, '%Y-%m-%d') as date_str,
-                   COALESCE(SUM(total_amount), 0) as revenue,
-                   COUNT(id) as booking_count
-            FROM bookings
-            WHERE payment_status = 'paid' AND booking_status != 'cancelled'
-              AND created_at >= DATE_SUB(CURDATE(), INTERVAL 6 DAY)
-            GROUP BY DATE_FORMAT(created_at, '%Y-%m-%d')
-        `);
+        // Mốc tháng hiện tại & 12 tháng gần nhất
+        const currentMonthStartDate = new Date(now.getFullYear(), now.getMonth(), 1);
+        const nextMonthStartDate = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+        const currentMonthStart = `${formatDay(currentMonthStartDate)} 00:00:00`;
+        const nextMonthStart = `${formatDay(nextMonthStartDate)} 00:00:00`;
+        const currentMonthLabel = `${pad(now.getMonth() + 1)}/${now.getFullYear()}`;
+
+        const months = [];
+        for (let i = 11; i >= 0; i--) {
+            const mDate = new Date(now.getFullYear(), now.getMonth() - i, 1);
+            months.push({
+                month_str: `${mDate.getFullYear()}-${pad(mDate.getMonth() + 1)}`,
+                label: `T${pad(mDate.getMonth() + 1)}/${mDate.getFullYear()}`
+            });
+        }
+        const twelveMonthsStart = `${months[0].month_str}-01 00:00:00`;
+
+        const [
+            totalStats,
+            todayStats,
+            monthStats,
+            ticketsSold,
+            occupancyData,
+            rows,
+            monthRows,
+            topMovies,
+            seatTypeStats
+        ] = await Promise.all([
+            // Tổng doanh thu & tổng vé bán
+            get(`
+                SELECT 
+                    COALESCE(SUM(total_amount), 0) as total_revenue,
+                    COUNT(id) as total_bookings
+                FROM bookings
+                WHERE payment_status = 'paid' AND booking_status != 'cancelled'
+            `),
+            // Doanh thu hôm nay (range scan SARGable)
+            get(`
+                SELECT 
+                    COALESCE(SUM(total_amount), 0) as today_revenue,
+                    COUNT(id) as today_bookings
+                FROM bookings
+                WHERE payment_status = 'paid' AND booking_status != 'cancelled'
+                  AND created_at >= ? AND created_at < ?
+            `, [todayStart, tomorrowStart]),
+            // Doanh thu tháng hiện tại (range scan SARGable)
+            get(`
+                SELECT 
+                    COALESCE(SUM(total_amount), 0) as month_revenue,
+                    COUNT(id) as month_bookings
+                FROM bookings
+                WHERE payment_status = 'paid' AND booking_status != 'cancelled'
+                  AND created_at >= ? AND created_at < ?
+            `, [currentMonthStart, nextMonthStart]),
+            // Tổng số vé bán được
+            get(`
+                SELECT COUNT(t.id) as count
+                FROM tickets t
+                JOIN bookings b ON t.booking_id = b.id
+                WHERE b.payment_status = 'paid' AND b.booking_status != 'cancelled'
+            `),
+            // Tỷ lệ lấp đầy rạp (%) = (Tổng vé đã bán / Tổng ghế khả dụng của các suất chiếu đang/đã mở) * 100
+            get(`
+                SELECT 
+                    (SELECT COUNT(*) FROM tickets t JOIN bookings b ON t.booking_id = b.id WHERE b.booking_status != 'cancelled') as sold_tickets,
+                    (SELECT COALESCE(SUM(s.cnt * r.total_seats), 1)
+                     FROM rooms r
+                     JOIN (SELECT room_id, COUNT(*) AS cnt FROM showtimes WHERE status != 'cancelled' GROUP BY room_id) s
+                       ON s.room_id = r.id) as capacity
+            `),
+            // Doanh thu theo ngày (7 ngày)
+            query(`
+                SELECT DATE_FORMAT(created_at, '%Y-%m-%d') as date_str,
+                       COALESCE(SUM(total_amount), 0) as revenue,
+                       COUNT(id) as booking_count
+                FROM bookings
+                WHERE payment_status = 'paid' AND booking_status != 'cancelled'
+                  AND created_at >= ? AND created_at < ?
+                GROUP BY DATE_FORMAT(created_at, '%Y-%m-%d')
+            `, [sevenDaysStart, tomorrowStart]),
+            // Doanh thu theo tháng (12 tháng gần nhất)
+            query(`
+                SELECT DATE_FORMAT(created_at, '%Y-%m') as month_str,
+                       COALESCE(SUM(total_amount), 0) as revenue,
+                       COUNT(id) as booking_count
+                FROM bookings
+                WHERE payment_status = 'paid' AND booking_status != 'cancelled'
+                  AND created_at >= ? AND created_at < ?
+                GROUP BY DATE_FORMAT(created_at, '%Y-%m')
+            `, [twelveMonthsStart, nextMonthStart]),
+            // Top 5 phim có doanh thu cao nhất (tổng hợp trước theo movie_id tránh nhân bản tổng tiền & subquery từng dòng)
+            query(`
+                SELECT 
+                    m.title,
+                    COALESCE(rev.movie_revenue, 0) as movie_revenue,
+                    COALESCE(tkt.tickets_sold, 0) as tickets_sold
+                FROM movies m
+                LEFT JOIN (
+                    SELECT st.movie_id, SUM(b.total_amount) as movie_revenue
+                    FROM bookings b
+                    JOIN showtimes st ON b.showtime_id = st.id
+                    WHERE b.payment_status = 'paid' AND b.booking_status != 'cancelled'
+                    GROUP BY st.movie_id
+                ) rev ON rev.movie_id = m.id
+                LEFT JOIN (
+                    SELECT st.movie_id, COUNT(t.id) as tickets_sold
+                    FROM tickets t
+                    JOIN bookings b ON t.booking_id = b.id
+                    JOIN showtimes st ON b.showtime_id = st.id
+                    WHERE b.payment_status = 'paid' AND b.booking_status != 'cancelled'
+                    GROUP BY st.movie_id
+                ) tkt ON tkt.movie_id = m.id
+                ORDER BY movie_revenue DESC, tickets_sold DESC
+                LIMIT 5
+            `),
+            // Thống kê theo loại vé (regular, vip, sweetbox)
+            query(`
+                SELECT 
+                    s.seat_type,
+                    COUNT(t.id) as count
+                FROM tickets t
+                JOIN seats s ON t.seat_id = s.id
+                JOIN bookings b ON t.booking_id = b.id
+                WHERE b.booking_status != 'cancelled'
+                GROUP BY s.seat_type
+            `)
+        ]);
+
+        const soldCount = occupancyData ? Number(occupancyData.sold_tickets || 0) : 0;
+        const capCount = occupancyData ? Number(occupancyData.capacity || 1) : 1;
+        const occupancyRate = capCount > 0 ? Math.min(100, Math.round((soldCount / capCount) * 1000) / 10) : 0;
 
         const rowMap = new Map();
         rows.forEach(r => rowMap.set(r.date_str, r));
@@ -404,40 +542,27 @@ class Booking {
             booking_count: Number(rowMap.get(d)?.booking_count || 0)
         }));
 
-        // Top 5 phim có doanh thu cao nhất
-        const topMovies = await query(`
-            SELECT 
-                m.title,
-                COALESCE(SUM(b.total_amount), 0) as movie_revenue,
-                COUNT(t.id) as tickets_sold
-            FROM movies m
-            LEFT JOIN showtimes st ON m.id = st.movie_id
-            LEFT JOIN bookings b ON st.id = b.showtime_id AND b.payment_status = 'paid' AND b.booking_status != 'cancelled'
-            LEFT JOIN tickets t ON b.id = t.booking_id
-            GROUP BY m.id, m.title
-            ORDER BY movie_revenue DESC
-            LIMIT 5
-        `);
+        const monthRowMap = new Map();
+        monthRows.forEach(r => monthRowMap.set(r.month_str, r));
 
-        // Thống kê theo loại vé (regular, vip, sweetbox)
-        const seatTypeStats = await query(`
-            SELECT 
-                s.seat_type,
-                COUNT(t.id) as count
-            FROM tickets t
-            JOIN seats s ON t.seat_id = s.id
-            JOIN bookings b ON t.booking_id = b.id
-            WHERE b.booking_status != 'cancelled'
-            GROUP BY s.seat_type
-        `);
+        const revenueByMonths = months.map(m => ({
+            month_str: m.month_str,
+            label: m.label,
+            revenue: Number(monthRowMap.get(m.month_str)?.revenue || 0),
+            booking_count: Number(monthRowMap.get(m.month_str)?.booking_count || 0)
+        }));
 
         return {
             totalRevenue: totalStats ? Number(totalStats.total_revenue) : 0,
             todayRevenue: todayStats ? Number(todayStats.today_revenue) : 0,
+            monthRevenue: monthStats ? Number(monthStats.month_revenue) : 0,
+            monthBookings: monthStats ? Number(monthStats.month_bookings) : 0,
+            currentMonthLabel,
             totalBookings: totalStats ? Number(totalStats.total_bookings) : 0,
             ticketsSold: ticketsSold ? Number(ticketsSold.count) : 0,
             occupancyRate,
             revenueByDays,
+            revenueByMonths,
             topMovies: topMovies.map(m => ({ ...m, movie_revenue: Number(m.movie_revenue), tickets_sold: Number(m.tickets_sold) })),
             seatTypeStats
         };

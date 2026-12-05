@@ -16,7 +16,10 @@
                     <div class="small text-secondary">Quét mã QR qua Camera hoặc súng quét mã vạch để kiểm tra và xác nhận vào rạp</div>
                 </div>
             </div>
-            <div>
+            <div class="d-flex flex-wrap gap-2">
+                <a href="/staff/history" class="btn btn-outline-primary btn-sm rounded-pill px-3 fw-bold shadow-sm">
+                    <i class="fa-solid fa-clock-rotate-left me-1"></i> Lịch Sử Soát Vé
+                </a>
                 <a href="/staff/pos" class="btn btn-outline-danger btn-sm rounded-pill px-3 fw-bold shadow-sm">
                     <i class="fa-solid fa-cash-register me-1"></i> Quay Lại Bán Vé POS
                 </a>
@@ -53,19 +56,6 @@
                         </button>
                     </div>
                     <div class="form-text small text-muted"><i class="fa-solid fa-circle-info me-1"></i>Hệ thống hỗ trợ tra cứu và soát vé bằng cả <strong>Mã Vé (TKT-...)</strong> lẫn <strong>Mã Đơn Hàng (BKG-...)</strong> khi bán tại quầy POS.</div>
-                </div>
-
-                <!-- Các Mã Vé Mẫu Để Test Nhanh (Demo 1-Click) -->
-                <div class="border-top pt-3 mt-3">
-                    <div class="small text-secondary fw-bold mb-2">MÃ VÉ MẪU ĐỂ TEST HỆ THỐNG:</div>
-                    <div class="d-flex flex-wrap gap-2">
-                        <button class="btn btn-outline-success btn-sm rounded-pill fw-semibold" onclick="testCode('TKT-20261013-D05')">
-                            <i class="fa-solid fa-check me-1"></i> TKT-20261013-D05 (Vé hợp lệ - Chưa soát)
-                        </button>
-                        <button class="btn btn-outline-danger btn-sm rounded-pill fw-semibold" onclick="testCode('TKT-20261013-E07')">
-                            <i class="fa-solid fa-triangle-exclamation me-1"></i> TKT-20261013-E07 (Vé đã dùng - Cảnh báo)
-                        </button>
-                    </div>
                 </div>
             </div>
         </div>
@@ -164,7 +154,7 @@
                                 <td class="fw-bold text-dark"><%= s.movie_title %></td>
                                 <td><%= s.room_name %></td>
                                 <td><span class="badge bg-danger"><%= s.seat_code %></span></td>
-                                <td class="text-secondary small"><%= s.checked_in_at %></td>
+                                <td class="text-secondary small"><%= formatDateTime(s.checked_in_at) %></td>
                                 <td><span class="badge bg-success">Đã soát</span></td>
                             </tr>
                         <% }) %>
@@ -183,10 +173,16 @@
 let html5QrCode = null;
 let isCameraRunning = false;
 let currentInspectedCode = null;
+let isInspecting = false;
+let lastScannedCode = '';
+let lastScannedAt = 0;
 
-function testCode(code) {
-    document.getElementById('manualTicketCode').value = code;
-    inspectTicket();
+function formatLocalDisplay(val) {
+    if (!val) return '-';
+    const d = new Date(val);
+    if (isNaN(d.getTime())) return String(val);
+    const pad = n => String(n).padStart(2, '0');
+    return `${pad(d.getHours())}:${pad(d.getMinutes())} - ${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()}`;
 }
 
 function toggleCamera() {
@@ -194,11 +190,13 @@ function toggleCamera() {
     if (isCameraRunning) {
         stopCamera();
         btn.innerHTML = '<i class="fa-solid fa-video me-1"></i> Bật Camera';
-        btn.classList.replace('btn-danger', 'btn-outline-info');
+        btn.classList.remove('btn-danger');
+        btn.classList.add('btn-outline-danger');
     } else {
         startCamera();
         btn.innerHTML = '<i class="fa-solid fa-video-slash me-1"></i> Tắt Camera';
-        btn.classList.replace('btn-outline-info', 'btn-danger');
+        btn.classList.remove('btn-outline-danger');
+        btn.classList.add('btn-danger');
     }
 }
 
@@ -208,16 +206,18 @@ function startCamera() {
     html5QrCode.start(
         { facingMode: "environment" },
         { fps: 10, qrbox: { width: 250, height: 250 } },
-        (decodedText, decodedResult) => {
+        (decodedText) => {
             handleScanSuccess(decodedText);
         },
-        (errorMessage) => {
-            // bỏ qua frame lỗi quét liên tục
-        }
+        () => {}
     ).then(() => {
         isCameraRunning = true;
     }).catch(err => {
         alert('Không thể mở camera: ' + err);
+        const btn = document.getElementById('btnToggleCamera');
+        btn.innerHTML = '<i class="fa-solid fa-video me-1"></i> Bật Camera';
+        btn.classList.remove('btn-danger');
+        btn.classList.add('btn-outline-danger');
         document.getElementById('cameraPlaceholder').style.display = 'block';
     });
 }
@@ -233,17 +233,26 @@ function stopCamera() {
 }
 
 function handleScanSuccess(text) {
-    document.getElementById('manualTicketCode').value = text;
-    inspectTicket(text);
+    const cleanText = String(text || '').trim();
+    const now = Date.now();
+    if (!cleanText || isInspecting) return;
+    if (cleanText === lastScannedCode && (now - lastScannedAt) < 3000) return;
+
+    lastScannedCode = cleanText;
+    lastScannedAt = now;
+    document.getElementById('manualTicketCode').value = cleanText;
+    inspectTicket(cleanText);
 }
 
 async function inspectTicket(customCode) {
+    if (isInspecting) return;
     let code = customCode || document.getElementById('manualTicketCode').value;
     if (!code || code.trim() === '') {
         alert('Vui lòng nhập hoặc quét mã vé!');
         return;
     }
 
+    isInspecting = true;
     try {
         const res = await fetch('/staff/api/check-ticket', {
             method: 'POST',
@@ -255,6 +264,8 @@ async function inspectTicket(customCode) {
         renderVerificationResult(data);
     } catch (e) {
         alert('Lỗi tra cứu vé: ' + e.message);
+    } finally {
+        isInspecting = false;
     }
 }
 
@@ -271,7 +282,7 @@ function renderVerificationResult(data) {
     const btn = document.getElementById('btnConfirmCheckIn');
 
     if (!data.success) {
-        // Vé không tồn tại
+        currentInspectedCode = null;
         banner.className = 'alert alert-danger p-3 rounded-3 mb-3 d-flex align-items-center gap-3';
         icon.className = 'fa-solid fa-circle-xmark text-danger fs-2';
         title.innerText = 'VÉ KHÔNG HỢP LỆ';
@@ -282,23 +293,12 @@ function renderVerificationResult(data) {
     }
 
     const tkt = data.ticket;
-    currentInspectedCode = tkt.booking_code || tkt.ticket_code;
+    // Chỉ dùng booking_code khi quét theo nhóm vé BKG-...; quét vé lẻ chỉ check-in đúng 1 vé đó
+    currentInspectedCode = tkt.is_booking_group ? tkt.booking_code : (tkt.ticket_code || tkt.booking_code);
 
     document.getElementById('resMovieTitle').innerText = tkt.movie_title || '-';
     document.getElementById('resRoomName').innerText = (tkt.room_name || '-') + (tkt.screen_type ? ' (' + tkt.screen_type + ')' : '');
-
-    // Format thời gian suất chiếu đẹp mắt
-    let showtimeDisplay = tkt.start_time || '-';
-    if (tkt.start_time) {
-        try {
-            const d = new Date(tkt.start_time);
-            if (!isNaN(d.getTime())) {
-                const pad = n => String(n).padStart(2, '0');
-                showtimeDisplay = `${pad(d.getHours())}:${pad(d.getMinutes())} - ${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()}`;
-            }
-        } catch(e) {}
-    }
-    document.getElementById('resShowtime').innerText = showtimeDisplay;
+    document.getElementById('resShowtime').innerText = formatLocalDisplay(tkt.start_time);
 
     const seatTypeStr = (tkt.seat_type || 'regular').toUpperCase();
     if (tkt.is_booking_group && tkt.ticket_count > 1) {
@@ -309,12 +309,28 @@ function renderVerificationResult(data) {
 
     document.getElementById('resCustomerName').innerText = tkt.customer_name || 'Khách hàng';
     document.getElementById('resCustomerPhone').innerText = tkt.customer_phone || 'Khách vãng lai';
-    document.getElementById('resTicketCode').innerText = tkt.ticket_code || 'Xem chi tiết đơn';
+    document.getElementById('resTicketCode').innerText = tkt.is_booking_group ? `Đơn nhóm (${tkt.ticket_count} vé)` : (tkt.ticket_code || '-');
     document.getElementById('resBookingCode').innerText = tkt.booking_code || '-';
 
     btn.style.display = 'block';
 
-    if (tkt.payment_status && tkt.payment_status !== 'paid') {
+    if (tkt.booking_status === 'cancelled' || tkt.status === 'cancelled') {
+        banner.className = 'alert alert-danger p-3 rounded-3 mb-3 d-flex align-items-center gap-3';
+        icon.className = 'fa-solid fa-ban text-danger fs-2';
+        title.innerText = 'VÉ / ĐƠN HÀNG ĐÃ BỊ HỦY';
+        desc.innerText = 'Đơn hàng hoặc vé này đã bị hủy, không có giá trị sử dụng!';
+        btn.disabled = true;
+        btn.className = 'btn btn-secondary w-100 py-3 rounded-pill fw-bold fs-5';
+        btn.innerText = 'VÉ ĐÃ BỊ HỦY';
+    } else if (tkt.showtime_status === 'cancelled') {
+        banner.className = 'alert alert-danger p-3 rounded-3 mb-3 d-flex align-items-center gap-3';
+        icon.className = 'fa-solid fa-calendar-xmark text-danger fs-2';
+        title.innerText = 'SUẤT CHIẾU ĐÃ BỊ HỦY';
+        desc.innerText = 'Suất chiếu của vé này đã bị hủy bởi quản lý rạp!';
+        btn.disabled = true;
+        btn.className = 'btn btn-secondary w-100 py-3 rounded-pill fw-bold fs-5';
+        btn.innerText = 'SUẤT CHIẾU ĐÃ HỦY';
+    } else if (tkt.payment_status && tkt.payment_status !== 'paid') {
         banner.className = 'alert alert-warning p-3 rounded-3 mb-3 d-flex align-items-center gap-3';
         icon.className = 'fa-solid fa-hourglass-half text-warning fs-2';
         title.innerText = 'CHƯA ĐƯỢC DUYỆT THANH TOÁN';
@@ -322,33 +338,48 @@ function renderVerificationResult(data) {
         btn.disabled = true;
         btn.className = 'btn btn-warning text-dark w-100 py-3 rounded-pill fw-bold fs-5';
         btn.innerText = 'CHỜ ADMIN XÁC NHẬN THANH TOÁN';
-    } else if (tkt.status === 'unused') {
-        banner.className = 'alert alert-success p-3 rounded-3 mb-3 d-flex align-items-center gap-3';
-        icon.className = 'fa-solid fa-circle-check text-success fs-2';
-        title.innerText = 'VÉ HỢP LỆ - CHƯA SỬ DỤNG';
-        desc.innerText = tkt.is_booking_group ? `Đơn hàng gồm ${tkt.ticket_count} vé hợp lệ. Vui lòng bấm Xác nhận vào rạp.` : 'Khách hàng có thể vào rạp. Vui lòng bấm Xác nhận vào rạp.';
-        btn.disabled = false;
-        btn.className = 'btn btn-success w-100 py-3 rounded-pill fw-bold fs-5 shadow';
-        btn.innerText = tkt.is_booking_group ? `XÁC NHẬN VÀO RẠP (${tkt.ticket_count} VÉ)` : 'XÁC NHẬN VÀO RẠP (CHECK-IN)';
     } else if (tkt.status === 'checked_in') {
         banner.className = 'alert alert-danger p-3 rounded-3 mb-3 d-flex align-items-center gap-3';
         icon.className = 'fa-solid fa-triangle-exclamation text-danger fs-2';
         title.innerText = 'CẢNH BÁO: VÉ ĐÃ ĐƯỢC SỬ DỤNG!';
-        desc.innerText = `Vé này đã soát lúc ${tkt.checked_in_at} bởi ${tkt.staff_name || 'nhân viên'}. Không cho phép vào lại!`;
+        desc.innerText = `Vé này đã soát lúc ${formatLocalDisplay(tkt.checked_in_at)} bởi ${tkt.staff_name || 'nhân viên'}. Không cho phép vào lại!`;
         btn.disabled = true;
         btn.className = 'btn btn-secondary w-100 py-3 rounded-pill fw-bold fs-5';
         btn.innerText = 'VÉ ĐÃ ĐƯỢC CHECK-IN TRƯỚC ĐÓ';
+    } else if (tkt.is_expired) {
+        banner.className = 'alert alert-danger p-3 rounded-3 mb-3 d-flex align-items-center gap-3';
+        icon.className = 'fa-solid fa-clock text-danger fs-2';
+        title.innerText = 'VÉ ĐÃ HẾT HẠN (SUẤT CHIẾU ĐÃ KẾT THÚC)';
+        desc.innerText = `Suất chiếu lúc ${formatLocalDisplay(tkt.start_time)} đã kết thúc. Không thể check-in vé quá hạn!`;
+        btn.disabled = true;
+        btn.className = 'btn btn-secondary w-100 py-3 rounded-pill fw-bold fs-5';
+        btn.innerText = 'VÉ ĐÃ HẾT HẠN';
+    } else if (tkt.status === 'unused') {
+        const pendingCount = tkt.is_booking_group ? (tkt.unused_count || tkt.ticket_count) : 1;
+        banner.className = 'alert alert-success p-3 rounded-3 mb-3 d-flex align-items-center gap-3';
+        icon.className = 'fa-solid fa-circle-check text-success fs-2';
+        title.innerText = 'VÉ HỢP LỆ - CHƯA SỬ DỤNG';
+        desc.innerText = tkt.is_booking_group
+            ? `Đơn hàng còn ${pendingCount}/${tkt.ticket_count} vé chưa soát hợp lệ. Vui lòng bấm Xác nhận vào rạp.`
+            : 'Khách hàng có thể vào rạp. Vui lòng bấm Xác nhận vào rạp.';
+        btn.disabled = false;
+        btn.className = 'btn btn-success w-100 py-3 rounded-pill fw-bold fs-5 shadow';
+        btn.innerText = tkt.is_booking_group ? `XÁC NHẬN VÀO RẠP (${pendingCount}/${tkt.ticket_count} VÉ)` : 'XÁC NHẬN VÀO RẠP (CHECK-IN)';
     } else {
         banner.className = 'alert alert-warning p-3 rounded-3 mb-3 d-flex align-items-center gap-3';
         icon.className = 'fa-solid fa-circle-exclamation text-warning fs-2';
-        title.innerText = 'VÉ ĐÃ BỊ HỦY HOẶC HẾT HẠN';
-        desc.innerText = 'Vé không hợp lệ cho suất chiếu này.';
+        title.innerText = 'VÉ KHÔNG HỢP LỆ';
+        desc.innerText = 'Vé không ở trạng thái hợp lệ cho suất chiếu này.';
         btn.disabled = true;
     }
 }
 
 async function confirmCheckIn() {
     if (!currentInspectedCode) return;
+    const btn = document.getElementById('btnConfirmCheckIn');
+    const prevHtml = btn.innerHTML;
+    btn.disabled = true;
+    btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin me-2"></i> ĐANG XÁC NHẬN...';
 
     try {
         const res = await fetch('/staff/api/confirm-checkin', {
@@ -366,9 +397,16 @@ async function confirmCheckIn() {
                 window.location.reload();
             }, 1200);
         } else {
+            btn.disabled = false;
+            btn.innerHTML = prevHtml;
+            if (data.ticket) {
+                renderVerificationResult({ success: true, ticket: data.ticket });
+            }
             alert('❌ ' + data.message);
         }
     } catch (e) {
+        btn.disabled = false;
+        btn.innerHTML = prevHtml;
         alert('Lỗi xác nhận: ' + e.message);
     }
 }

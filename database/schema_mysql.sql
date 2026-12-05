@@ -53,15 +53,28 @@ CREATE TABLE IF NOT EXISTS movies (
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- 4. BẢNG PHÒNG CHIẾU (ROOMS)
+-- 4. BẢNG CỤM RẠP (CINEMAS)
+CREATE TABLE IF NOT EXISTS cinemas (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    name VARCHAR(255) NOT NULL,
+    city VARCHAR(50) NOT NULL,
+    district VARCHAR(100) NOT NULL,
+    address VARCHAR(255) NOT NULL,
+    phone VARCHAR(50) DEFAULT '1900 6017',
+    status ENUM('active', 'inactive') DEFAULT 'active'
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 5. BẢNG PHÒNG CHIẾU (ROOMS)
 CREATE TABLE IF NOT EXISTS rooms (
     id INT AUTO_INCREMENT PRIMARY KEY,
+    cinema_id INT DEFAULT 1,
     room_name VARCHAR(100) NOT NULL,
     screen_type ENUM('2D', '3D', 'IMAX', '4DX') DEFAULT '2D',
     total_rows INT DEFAULT 7,
     seats_per_row INT DEFAULT 12,
     total_seats INT DEFAULT 84,
-    status ENUM('active', 'maintenance') DEFAULT 'active'
+    status ENUM('active', 'maintenance') DEFAULT 'active',
+    FOREIGN KEY (cinema_id) REFERENCES cinemas(id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- 5. BẢNG GHẾ NGỒI (SEATS)
@@ -184,7 +197,10 @@ CREATE TABLE IF NOT EXISTS system_settings (
 -- TẠO CHỈ MỤC TỐI ƯU HIỆU NĂNG TRUY VẤN
 CREATE INDEX idx_showtimes_room_time ON showtimes(room_id, start_time, end_time);
 CREATE INDEX idx_showtimes_movie_time ON showtimes(movie_id, start_time);
+CREATE INDEX idx_showtimes_status_start ON showtimes(status, start_time);
+CREATE INDEX idx_showtimes_start ON showtimes(start_time);
 CREATE INDEX idx_tickets_booking ON tickets(booking_id);
 CREATE INDEX idx_tickets_showtime_seat ON tickets(showtime_id, seat_id);
 CREATE INDEX idx_tickets_code ON tickets(ticket_code);
 CREATE INDEX idx_seat_locks_expiry ON seat_locks(expires_at);
+CREATE INDEX idx_bookings_status_pay_created ON bookings(booking_status, payment_status, created_at);

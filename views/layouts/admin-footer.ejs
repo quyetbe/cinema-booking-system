@@ -274,5 +274,24 @@
     })();
     </script>
     <% } %>
+
+    <script>
+    document.addEventListener('click', function (e) {
+        const btn = e.target.closest('[data-toggle-password]');
+        if (!btn) return;
+        const group = btn.closest('.input-group');
+        const input = group ? group.querySelector('input[type="password"], input[type="text"]') : null;
+        if (!input) return;
+        const isHidden = input.type === 'password';
+        input.type = isHidden ? 'text' : 'password';
+        const icon = btn.querySelector('i');
+        if (icon) {
+            icon.classList.toggle('fa-eye', !isHidden);
+            icon.classList.toggle('fa-eye-slash', isHidden);
+        }
+        btn.setAttribute('aria-label', isHidden ? 'Ẩn mật khẩu' : 'Hiển thị mật khẩu');
+        btn.setAttribute('title', isHidden ? 'Ẩn mật khẩu' : 'Hiển thị mật khẩu');
+    });
+    </script>
 </body>
 </html>

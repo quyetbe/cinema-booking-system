@@ -116,7 +116,7 @@
                                 <i class="fa-solid fa-clipboard-check me-1"></i> Quản Lý Duyệt Đơn
                             </a>
                         <% } %>
-                        <% if (typeof currentUser !== 'undefined' && currentUser && (currentUser.role_name === 'staff' || currentUser.role_name === 'manager' || currentUser.role_name === 'admin')) { %>
+                        <% if (typeof currentUser !== 'undefined' && currentUser && (currentUser.role_name === 'staff' || currentUser.role_name === 'manager')) { %>
                             <a href="/staff/pos" class="btn btn-warning btn-sm rounded-pill px-3 fw-bold shadow-sm">
                                 <i class="fa-solid fa-cash-register me-1"></i> Quay Lại Bán Vé POS
                             </a>
@@ -217,7 +217,7 @@
                 <% } %>
 
                 <div class="d-flex justify-content-center flex-wrap gap-3 d-print-none mt-3">
-                    <% if (typeof currentUser !== 'undefined' && currentUser && (currentUser.role_name === 'staff' || currentUser.role_name === 'manager' || currentUser.role_name === 'admin')) { %>
+                    <% if (typeof currentUser !== 'undefined' && currentUser && (currentUser.role_name === 'staff' || currentUser.role_name === 'manager')) { %>
                         <a href="/staff/pos" class="btn btn-warning px-4 rounded-pill fw-bold shadow-sm">
                             <i class="fa-solid fa-cash-register me-1"></i> Quay Lại Bán Vé POS
                         </a>

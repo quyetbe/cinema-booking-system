@@ -1,6 +1,7 @@
 require('dotenv').config();
 const express = require('express');
 const path = require('path');
+const zlib = require('zlib');
 const session = require('express-session');
 const cookieParser = require('cookie-parser');
 const helmet = require('helmet');
@@ -52,27 +53,32 @@ app.use(helmet({
     crossOriginEmbedderPolicy: false,
     crossOriginOpenerPolicy: false,
     crossOriginResourcePolicy: false,
-    strictTransportSecurity: false
+    strictTransportSecurity: isProd ? { maxAge: 15552000, includeSubDomains: true } : false
 }));
 
 // Cấu hình View Engine (EJS)
 app.set('view engine', 'ejs');
 app.set('views', path.join(__dirname, 'views'));
 
-// Cấu hình Static Files & Uploads (Thiết lập X-Content-Type-Options nosniff chống MIME sniffing)
+// Cấu hình Static Files & Uploads (Bật ETag + Cache-Control hợp lý cho ảnh & CSS/JS, chống MIME sniffing cho uploads)
 app.use(express.static(path.join(__dirname, 'public'), {
-    etag: false,
-    maxAge: 0,
-    setHeaders: (res) => {
-        res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    etag: true,
+    lastModified: true,
+    setHeaders: (res, filePath) => {
+        if (/\.(jpg|jpeg|png|gif|webp|svg|ico|woff2?|ttf|eot)$/i.test(filePath)) {
+            res.set('Cache-Control', 'public, max-age=604800');
+        } else {
+            res.set('Cache-Control', 'public, max-age=3600');
+        }
     }
 }));
 app.use('/uploads', express.static(path.join(__dirname, 'uploads'), {
-    etag: false,
-    maxAge: 0,
+    etag: true,
+    lastModified: true,
+    maxAge: '1d',
     setHeaders: (res) => {
         res.set('X-Content-Type-Options', 'nosniff');
-        res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+        res.set('Cache-Control', 'public, max-age=86400');
     }
 }));
 
@@ -81,7 +87,75 @@ app.use(express.urlencoded({ extended: true, limit: '2mb' }));
 app.use(express.json({ limit: '2mb' }));
 app.use(cookieParser());
 
+// Nén Gzip gọn nhẹ cho HTML/JSON >= 1KB (bỏ qua SSE /stream để không buffer thời gian thực)
+app.use((req, res, next) => {
+    const acceptEncoding = String(req.headers['accept-encoding'] || '');
+    const acceptHeader = String(req.headers['accept'] || '');
+    if (
+        req.method === 'HEAD' ||
+        !acceptEncoding.includes('gzip') ||
+        req.path.includes('/stream') ||
+        acceptHeader.includes('text/event-stream')
+    ) {
+        return next();
+    }
+
+    const origSend = res.send.bind(res);
+    res.send = function compressedSend(body) {
+        if (
+            res.headersSent ||
+            res.getHeader('Content-Encoding') ||
+            res.statusCode === 204 ||
+            res.statusCode === 304 ||
+            (typeof body !== 'string' && !Buffer.isBuffer(body))
+        ) {
+            return origSend(body);
+        }
+
+        const ct = String(res.getHeader('Content-Type') || '');
+        const isCompressible =
+            !ct ||
+            ct.includes('text/') ||
+            ct.includes('application/json') ||
+            ct.includes('application/javascript') ||
+            ct.includes('image/svg+xml');
+
+        if (!isCompressible) {
+            return origSend(body);
+        }
+
+        const buf = Buffer.isBuffer(body) ? body : Buffer.from(body, 'utf8');
+        if (buf.length < 1024) {
+            return origSend(body);
+        }
+
+        if (!ct && typeof body === 'string') {
+            res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        }
+        res.setHeader('Vary', 'Accept-Encoding');
+        res.setHeader('Content-Encoding', 'gzip');
+        res.removeHeader('Content-Length');
+
+        zlib.gzip(buf, (err, compressed) => {
+            if (err) {
+                res.removeHeader('Content-Encoding');
+                return origSend(body);
+            }
+            if (!res.headersSent) {
+                res.setHeader('Content-Length', compressed.length);
+            }
+            res.end(compressed);
+        });
+        return res;
+    };
+
+    next();
+});
+
 // Cấu hình Session bảo mật
+if (isProd && !process.env.SESSION_SECRET) {
+    console.warn('⚠️ CẢNH BÁO BẢO MẬT: Chưa cấu hình SESSION_SECRET trên môi trường production!');
+}
 app.use(session({
     name: 'cinestar_sid', // Đổi tên cookie session mặc định tránh nhận diện công nghệ
     secret: process.env.SESSION_SECRET || 'cinestar_secret_key_cnpm_nhom10_2026',
@@ -136,8 +210,7 @@ app.get('/', (req, res, next) => {
         if (!adminUser) {
             return res.redirect('/auth/login?portal=admin');
         }
-        if (adminUser.role_name === 'admin') return res.redirect('/admin/approvals');
-        if (adminUser.role_name === 'manager') return res.redirect('/manager/dashboard');
+        if (adminUser.role_name === 'admin' || adminUser.role_name === 'manager') return res.redirect('/manager/dashboard');
         return res.redirect('/staff/pos');
     }
     return next();
@@ -185,12 +258,6 @@ app.listen(PORT, () => {
     console.log(`🌐 Giao diện KHÁCH HÀNG (Client)       : http://localhost:${PORT}`);
     console.log(`🛡️  Giao diện QUẢN TRỊ (Admin/Manager)  : http://localhost:${ADMIN_PORT}`);
     console.log(`🔒 Bảo mật: Helmet | Rate Limiting | Khóa tài khoản sai 5 lần | Phiên song song`);
-    console.log('--------------------------------------------------------------------');
-    console.log('🔑 TÀI KHOẢN MẪU ĐĂNG NHẬP (4 VAI TRÒ):');
-    console.log('   - Quản trị viên (Admin)   : admin@cinema.com   / pass: admin123');
-    console.log('   - Quản lý rạp (Manager)   : manager@cinema.com / pass: manager123');
-    console.log('   - Nhân viên quầy (Staff)  : staff@cinema.com   / pass: staff123');
-    console.log('   - Khách hàng (Client)     : client@cinema.com  / pass: client123');
     console.log('====================================================================');
 });
 

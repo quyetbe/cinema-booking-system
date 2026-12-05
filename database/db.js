@@ -40,6 +40,19 @@ async function ensureColumn(tableName, columnName, columnDef) {
     }
 }
 
+async function ensureIndex(tableName, indexName, indexCols) {
+    const [rows] = await pool.query(
+        `SELECT INDEX_NAME FROM INFORMATION_SCHEMA.STATISTICS
+         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND INDEX_NAME = ?
+         LIMIT 1`,
+        [tableName, indexName]
+    );
+    if (rows.length === 0) {
+        await pool.query(`CREATE INDEX \`${indexName}\` ON \`${tableName}\` (${indexCols})`);
+        console.log(`✅ Đã tự động thêm chỉ mục ${indexName} trên ${tableName}(${indexCols})`);
+    }
+}
+
 async function seedDefaultPaymentSettings() {
     const defaults = [
         ['payment_mbbank_enabled', '1', 'Bật thanh toán chuyển khoản VietQR Ngân hàng'],
@@ -69,6 +82,152 @@ async function seedDefaultPaymentSettings() {
     }
 }
 
+async function ensureUpcomingShowtimes(daysAhead = 14) {
+    const pad = (n) => String(n).padStart(2, '0');
+    const now = new Date();
+    const startDay = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const todayStr = `${startDay.getFullYear()}-${pad(startDay.getMonth() + 1)}-${pad(startDay.getDate())}`;
+
+    const tomorrow = new Date(startDay);
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    const tomorrowStr = `${tomorrow.getFullYear()}-${pad(tomorrow.getMonth() + 1)}-${pad(tomorrow.getDate())}`;
+
+    const [countRows] = await pool.query(
+        "SELECT COUNT(*) AS cnt FROM showtimes WHERE status = 'scheduled' AND start_time >= ? AND start_time < ?",
+        [`${todayStr} 00:00:00`, `${tomorrowStr} 00:00:00`]
+    );
+    if (countRows[0] && Number(countRows[0].cnt) > 0) {
+        return;
+    }
+
+    const [cinemas] = await pool.query("SELECT id FROM cinemas WHERE status = 'active' ORDER BY id ASC");
+    const [rooms] = await pool.query("SELECT id, screen_type, cinema_id FROM rooms WHERE status = 'active' ORDER BY cinema_id ASC, id ASC");
+    const [movies] = await pool.query("SELECT id, duration FROM movies WHERE status = 'now_showing' ORDER BY id ASC");
+    if (cinemas.length === 0 || rooms.length === 0 || movies.length === 0) {
+        return;
+    }
+
+    const roomsByCinema = new Map();
+    for (const r of rooms) {
+        if (!roomsByCinema.has(r.cinema_id)) roomsByCinema.set(r.cinema_id, []);
+        roomsByCinema.get(r.cinema_id).push(r);
+    }
+
+    const dates = [];
+    for (let i = 0; i < daysAhead; i++) {
+        const d = new Date(startDay);
+        d.setDate(d.getDate() + i);
+        const year = d.getFullYear();
+        const month = d.getMonth() + 1;
+        const day = d.getDate();
+        dates.push({
+            dateStr: `${year}-${pad(month)}-${pad(day)}`,
+            year,
+            month,
+            day,
+            isWeekend: d.getDay() === 0 || d.getDay() === 6
+        });
+    }
+
+    const [existingRows] = await pool.query(`
+        SELECT st.movie_id, r.cinema_id,
+               DATE_FORMAT(st.start_time, '%Y-%m-%d') AS d_str,
+               DATE_FORMAT(st.start_time, '%H:%i') AS t_str
+        FROM showtimes st
+        JOIN rooms r ON st.room_id = r.id
+        WHERE st.status = 'scheduled' AND DATE(st.start_time) BETWEEN ? AND ?
+    `, [dates[0].dateStr, dates[dates.length - 1].dateStr]);
+
+    const existingPerKey = new Map();
+    for (const row of existingRows) {
+        const key = `${row.cinema_id}|${row.movie_id}|${row.d_str}`;
+        if (!existingPerKey.has(key)) existingPerKey.set(key, new Set());
+        existingPerKey.get(key).add(row.t_str);
+    }
+
+    const timeBands = [
+        { minStart: 8 * 60, minEnd: 10 * 60 + 59, slots: [[8, 30], [9, 0], [9, 30], [10, 0]] },
+        { minStart: 11 * 60, minEnd: 13 * 60 + 29, slots: [[11, 15], [11, 45], [12, 15], [12, 45]] },
+        { minStart: 13 * 60 + 30, minEnd: 16 * 60 + 14, slots: [[14, 0], [14, 30], [15, 0], [15, 30]] },
+        { minStart: 16 * 60 + 15, minEnd: 18 * 60 + 59, slots: [[16, 45], [17, 15], [17, 45], [18, 15]] },
+        { minStart: 19 * 60, minEnd: 21 * 60 + 44, slots: [[19, 30], [20, 0], [20, 30], [21, 0]] },
+        { minStart: 21 * 60 + 45, minEnd: 23 * 60 + 59, slots: [[22, 15], [22, 45], [23, 15], [23, 40]] }
+    ];
+    const toMinutes = (hhmm) => {
+        const parts = String(hhmm).split(':');
+        return Number(parts[0]) * 60 + Number(parts[1]);
+    };
+
+    const toInsert = [];
+    for (let dIdx = 0; dIdx < dates.length; dIdx++) {
+        const { dateStr, year, month, day, isWeekend } = dates[dIdx];
+        for (const cinema of cinemas) {
+            const cinemaRooms = roomsByCinema.get(cinema.id) || [];
+            if (cinemaRooms.length === 0) continue;
+
+            for (let mIdx = 0; mIdx < movies.length; mIdx++) {
+                const movie = movies[mIdx];
+                const duration = Number(movie.duration) || 110;
+                const bufferMinutes = 15;
+                const key = `${cinema.id}|${movie.id}|${dateStr}`;
+                const usedTimes = existingPerKey.get(key) || new Set();
+                const usedMins = Array.from(usedTimes).map(toMinutes);
+                const seed = cinema.id * 11 + movie.id * 7 + dIdx * 3;
+
+                for (let bIdx = 0; bIdx < timeBands.length; bIdx++) {
+                    const band = timeBands[bIdx];
+                    if (usedMins.some(m => m >= band.minStart && m <= band.minEnd)) continue;
+
+                    const [h, min] = band.slots[(seed + bIdx) % band.slots.length];
+                    const timeTag = `${pad(h)}:${pad(min)}`;
+                    if (usedTimes.has(timeTag)) continue;
+
+                    const room = cinemaRooms[(mIdx + bIdx + dIdx) % cinemaRooms.length];
+                    const endTotalMin = h * 60 + min + duration + bufferMinutes;
+                    let endYear = year, endMonth = month, endDay = day;
+                    let endH = Math.floor(endTotalMin / 60);
+                    const endM = endTotalMin % 60;
+                    if (endH >= 24) {
+                        endH -= 24;
+                        const nextD = new Date(year, month - 1, day + 1);
+                        endYear = nextD.getFullYear();
+                        endMonth = nextD.getMonth() + 1;
+                        endDay = nextD.getDate();
+                    }
+
+                    const startTimeStr = `${dateStr} ${pad(h)}:${pad(min)}:00`;
+                    const endTimeStr = `${endYear}-${pad(endMonth)}-${pad(endDay)} ${pad(endH)}:${pad(endM)}:00`;
+                    const isEvening = h >= 17;
+                    let basePrice = 80000;
+                    if (room.screen_type === 'IMAX') {
+                        basePrice = (isEvening || isWeekend) ? 140000 : 120000;
+                    } else if (room.screen_type === '3D') {
+                        basePrice = (isEvening || isWeekend) ? 110000 : 95000;
+                    } else {
+                        basePrice = (isEvening || isWeekend) ? 90000 : 80000;
+                    }
+
+                    toInsert.push([movie.id, room.id, startTimeStr, endTimeStr, bufferMinutes, basePrice, 'scheduled']);
+                    usedTimes.add(timeTag);
+                    usedMins.push(h * 60 + min);
+                }
+            }
+        }
+    }
+
+    const batchSize = 2000;
+    for (let i = 0; i < toInsert.length; i += batchSize) {
+        const batch = toInsert.slice(i, i + batchSize);
+        await pool.query(
+            'INSERT INTO showtimes (movie_id, room_id, start_time, end_time, buffer_minutes, base_price, status) VALUES ?',
+            [batch]
+        );
+    }
+    if (toInsert.length > 0) {
+        console.log(`✅ Đã tự động bổ sung ${toInsert.length} suất chiếu cho ${daysAhead} ngày tới (${dates[0].dateStr} -> ${dates[dates.length - 1].dateStr})`);
+    }
+}
+
 async function initDatabase() {
     try {
         const [tables] = await pool.query("SHOW TABLES LIKE 'movies'");
@@ -94,6 +253,10 @@ async function initDatabase() {
         await ensureColumn('bookings', 'payment_note', 'payment_note VARCHAR(255) NULL');
 
         await seedDefaultPaymentSettings();
+        await ensureIndex('showtimes', 'idx_showtimes_status_start', 'status, start_time');
+        await ensureIndex('showtimes', 'idx_showtimes_start', 'start_time');
+        await ensureIndex('bookings', 'idx_bookings_status_pay_created', 'booking_status, payment_status, created_at');
+        await ensureUpcomingShowtimes(14);
     } catch (err) {
         console.error('⚠️ Lỗi kiểm tra / khởi tạo CSDL MySQL:', err.message);
     }

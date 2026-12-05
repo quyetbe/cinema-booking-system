@@ -9,6 +9,8 @@ const { requireLogin } = require('../middlewares/authMiddleware');
 // Trang chủ & Thông tin chung
 router.get('/', HomeController.index);
 router.get('/movies', HomeController.showMovies);
+router.get('/movies/:id/api/showtimes', MovieController.apiShowtimes);
+router.get('/movies/:id/api/showtimes/stream', MovieController.apiShowtimesStream);
 router.get('/movies/:id', MovieController.detail);
 router.get('/pricing', HomeController.pricing);
 router.get('/about', HomeController.about);

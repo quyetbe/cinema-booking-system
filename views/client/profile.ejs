@@ -45,16 +45,31 @@
                 <form action="/change-password" method="POST">
                     <div class="mb-3">
                         <label class="form-label small fw-bold">Mật khẩu hiện tại</label>
-                        <input type="password" name="current_password" class="form-control" required>
+                        <div class="input-group">
+                            <input type="password" name="current_password" class="form-control" required>
+                            <button type="button" class="btn btn-outline-secondary" data-toggle-password aria-label="Hiển thị mật khẩu" title="Hiển thị mật khẩu">
+                                <i class="fa-solid fa-eye"></i>
+                            </button>
+                        </div>
                     </div>
                     <div class="row g-3 mb-3">
                         <div class="col-md-6">
                             <label class="form-label small fw-bold">Mật khẩu mới</label>
-                            <input type="password" name="new_password" class="form-control" required>
+                            <div class="input-group">
+                                <input type="password" name="new_password" class="form-control" required>
+                                <button type="button" class="btn btn-outline-secondary" data-toggle-password aria-label="Hiển thị mật khẩu" title="Hiển thị mật khẩu">
+                                    <i class="fa-solid fa-eye"></i>
+                                </button>
+                            </div>
                         </div>
                         <div class="col-md-6">
                             <label class="form-label small fw-bold">Xác nhận mật khẩu mới</label>
-                            <input type="password" name="confirm_password" class="form-control" required>
+                            <div class="input-group">
+                                <input type="password" name="confirm_password" class="form-control" required>
+                                <button type="button" class="btn btn-outline-secondary" data-toggle-password aria-label="Hiển thị mật khẩu" title="Hiển thị mật khẩu">
+                                    <i class="fa-solid fa-eye"></i>
+                                </button>
+                            </div>
                         </div>
                     </div>
 

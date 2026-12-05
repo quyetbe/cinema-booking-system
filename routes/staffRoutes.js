@@ -3,12 +3,13 @@ const router = express.Router();
 const StaffController = require('../controllers/StaffController');
 const { requireRole } = require('../middlewares/authMiddleware');
 
-// Chỉ nhân viên (staff), quản lý (manager) hoặc quản trị viên (admin) mới được truy cập
-router.use(requireRole(['staff', 'manager', 'admin']));
+// Chỉ nhân viên (staff) hoặc quản lý (manager) mới được truy cập POS & Soát vé (tách quyền khỏi admin)
+router.use(requireRole(['staff', 'manager']));
 
 // POS Bán vé quầy
 router.get('/', (req, res) => res.redirect('/staff/pos'));
 router.get('/pos', StaffController.pos);
+router.get('/api/showtimes/stream', StaffController.apiShowtimesStream);
 router.get('/api/pos-seats/:showtimeId', StaffController.apiPosSeats);
 router.post('/api/pos-checkout', StaffController.posCheckout);
 

@@ -1,6 +1,23 @@
 const Movie = require('../models/Movie');
 const Showtime = require('../models/Showtime');
 const { get } = require('../database/db');
+const { bookingEvents } = require('../services/bookingEvents');
+
+function groupShowtimesByScreenType(showtimes) {
+    const grouped = {};
+    showtimes.forEach(st => {
+        const key = st.screen_type || '2D';
+        if (!grouped[key]) grouped[key] = [];
+        grouped[key].push(st);
+    });
+    return grouped;
+}
+
+function getLocalTodayStr() {
+    const today = new Date();
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${today.getFullYear()}-${pad(today.getMonth() + 1)}-${pad(today.getDate())}`;
+}
 
 class MovieController {
     static async detail(req, res) {
@@ -64,14 +81,7 @@ class MovieController {
             const showtimes = await Showtime.getByMovie(movieId, selectedDate, selectedCinemaId);
 
             // Nhóm suất chiếu theo định dạng phòng (IMAX, 3D, 2D)
-            const groupedShowtimes = {};
-            showtimes.forEach(st => {
-                const key = st.screen_type || '2D';
-                if (!groupedShowtimes[key]) {
-                    groupedShowtimes[key] = [];
-                }
-                groupedShowtimes[key].push(st);
-            });
+            const groupedShowtimes = groupShowtimesByScreenType(showtimes);
 
             const statusLabel = movie.status === 'now_showing' ? 'Phim Đang Chiếu' : 'Phim Sắp Chiếu';
             const breadcrumbs = [
@@ -88,6 +98,7 @@ class MovieController {
                 groupedShowtimes,
                 totalShowtimes: showtimes.length,
                 currentCinema,
+                serverNowMs: Date.now(),
                 breadcrumbs
             });
         } catch (err) {
@@ -97,6 +108,56 @@ class MovieController {
                 message: 'Không thể tải chi tiết phim: ' + err.message
             });
         }
+    }
+
+    static async apiShowtimes(req, res) {
+        try {
+            const movieId = req.params.id;
+            const selectedDate = req.query.date || getLocalTodayStr();
+            const rawCinemaId = req.query.cinema_id || req.cookies.selectedCinemaId || null;
+            const selectedCinemaId = rawCinemaId ? Number(rawCinemaId) : null;
+
+            const showtimes = await Showtime.getByMovie(movieId, selectedDate, selectedCinemaId);
+            const groupedShowtimes = groupShowtimesByScreenType(showtimes);
+
+            res.json({
+                success: true,
+                serverNowMs: Date.now(),
+                selectedDate,
+                totalShowtimes: showtimes.length,
+                groupedShowtimes
+            });
+        } catch (err) {
+            console.error('Lỗi apiShowtimes:', err);
+            res.status(500).json({ success: false, message: 'Không thể tải lịch chiếu thời gian thực!' });
+        }
+    }
+
+    static apiShowtimesStream(req, res) {
+        const movieId = Number(req.params.id);
+        res.setHeader('Content-Type', 'text/event-stream');
+        res.setHeader('Cache-Control', 'no-cache, no-transform');
+        res.setHeader('Connection', 'keep-alive');
+        res.flushHeaders?.();
+
+        res.write(`data: ${JSON.stringify({ type: 'connected', movieId })}\n\n`);
+
+        const onChange = (payload) => {
+            if (!payload) return;
+            if (!payload.movieId || Number(payload.movieId) === movieId) {
+                res.write(`data: ${JSON.stringify(payload)}\n\n`);
+            }
+        };
+        bookingEvents.on('showtime_change', onChange);
+
+        const heartbeat = setInterval(() => {
+            res.write(': ping\n\n');
+        }, 25000);
+
+        req.on('close', () => {
+            clearInterval(heartbeat);
+            bookingEvents.off('showtime_change', onChange);
+        });
     }
 }
 

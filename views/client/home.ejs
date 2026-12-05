@@ -159,7 +159,7 @@
 <div class="container my-5">
     <!-- Suất chiếu hôm nay (Quick Showtimes Section - Chuẩn Beta / CGV) -->
     <% if (todayShowtimes && todayShowtimes.length > 0) { %>
-        <div class="card border-0 p-4 mb-5 rounded-4 shadow-sm bg-white">
+        <div id="homeQuickShowtimesCard" class="card border-0 p-4 mb-5 rounded-4 shadow-sm bg-white">
             <div class="d-flex align-items-center justify-content-between mb-3 border-bottom pb-3">
                 <div class="d-flex align-items-center gap-2">
                     <div class="bg-danger-subtle text-danger p-2 rounded-circle d-flex align-items-center justify-content-center" style="width: 38px; height: 38px;">
@@ -176,7 +176,7 @@
             </div>
             <div class="row g-3">
                 <% todayShowtimes.forEach(st => { %>
-                    <div class="col-6 col-md-4 col-lg-3 col-xl-2">
+                    <div class="col-6 col-md-4 col-lg-3 col-xl-2 home-showtime-col" data-start-ms="<%= new Date(st.start_time).getTime() %>">
                         <a href="/booking/seats/<%= st.id %>" class="showtime-pill h-100 shadow-sm">
                             <div class="fw-bold text-dark small text-truncate w-100 text-center mb-1"><%= st.movie_title %></div>
                             <div class="d-flex align-items-center justify-content-center gap-2 mt-1">
@@ -219,7 +219,7 @@
                     <div class="col-6 col-md-4 col-lg-3">
                         <div class="movie-card">
                             <div class="movie-poster-wrap">
-                                <img src="<%= movie.poster_url %>?v=20261013_theatrical" alt="<%= movie.title %>" class="movie-poster" loading="lazy">
+                                <img src="<%= movie.poster_url %>?v=20261013_theatrical" alt="<%= movie.title %>" class="movie-poster" loading="lazy" decoding="async">
                                 <span class="badge-rating rating-<%= movie.age_rating %>"><%= movie.age_rating %></span>
                                 <% if (movie.trailer_url) { %>
                                     <button class="btn-play-trailer" onclick="openTrailerModal('<%= movie.trailer_url %>', '<%= movie.title %>')" title="Xem Trailer <%= movie.title %>">
@@ -255,7 +255,7 @@
                     <div class="col-6 col-md-4 col-lg-3">
                         <div class="movie-card">
                             <div class="movie-poster-wrap">
-                                <img src="<%= movie.poster_url %>?v=20261013_theatrical" alt="<%= movie.title %>" class="movie-poster" loading="lazy">
+                                <img src="<%= movie.poster_url %>?v=20261013_theatrical" alt="<%= movie.title %>" class="movie-poster" loading="lazy" decoding="async">
                                 <span class="badge-rating rating-<%= movie.age_rating %>"><%= movie.age_rating %></span>
                                 <% if (movie.trailer_url) { %>
                                     <button class="btn-play-trailer" onclick="openTrailerModal('<%= movie.trailer_url %>', '<%= movie.title %>')" title="Xem Trailer <%= movie.title %>">
@@ -396,6 +396,27 @@
             });
             heroCarousel.cycle();
         }
+
+        const HOME_SERVER_NOW_MS = <%= typeof serverNowMs !== 'undefined' ? Number(serverNowMs) : Date.now() %>;
+        const homeOffsetMs = HOME_SERVER_NOW_MS - Date.now();
+        function pruneHomeQuickShowtimes() {
+            const card = document.getElementById('homeQuickShowtimesCard');
+            if (!card) return;
+            const nowMs = Date.now() + homeOffsetMs;
+            let changed = false;
+            card.querySelectorAll('.home-showtime-col').forEach(col => {
+                const startMs = Number(col.dataset.startMs);
+                if (Number.isFinite(startMs) && startMs <= nowMs) {
+                    col.remove();
+                    changed = true;
+                }
+            });
+            if (changed && card.querySelectorAll('.home-showtime-col').length === 0) {
+                card.style.display = 'none';
+            }
+        }
+        pruneHomeQuickShowtimes();
+        setInterval(pruneHomeQuickShowtimes, 15000);
     });
 </script>
 

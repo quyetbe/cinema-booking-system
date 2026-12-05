@@ -61,16 +61,20 @@ async function seedAllCinemasShowtimes() {
             existingPerKey.get(key).add(row.t_str);
         }
 
-        // Các khung giờ chiếu tự nhiên (sáng, chiều, tối) để xoay vòng đa dạng giữa các phim/ngày
-        const morningSlots = [
-            [9, 0], [9, 20], [9, 45], [10, 10], [10, 30], [11, 0], [11, 30]
+        // 6 khung giờ chiếu phủ kín cả ngày (08:00 - 24:00) cho mọi phim đang chiếu ở mọi cơ sở
+        const timeBands = [
+            { minStart: 8 * 60, minEnd: 10 * 60 + 59, slots: [[8, 30], [9, 0], [9, 30], [10, 0]] },
+            { minStart: 11 * 60, minEnd: 13 * 60 + 29, slots: [[11, 15], [11, 45], [12, 15], [12, 45]] },
+            { minStart: 13 * 60 + 30, minEnd: 16 * 60 + 14, slots: [[14, 0], [14, 30], [15, 0], [15, 30]] },
+            { minStart: 16 * 60 + 15, minEnd: 18 * 60 + 59, slots: [[16, 45], [17, 15], [17, 45], [18, 15]] },
+            { minStart: 19 * 60, minEnd: 21 * 60 + 44, slots: [[19, 30], [20, 0], [20, 30], [21, 0]] },
+            { minStart: 21 * 60 + 45, minEnd: 23 * 60 + 59, slots: [[22, 15], [22, 45], [23, 15], [23, 40]] }
         ];
-        const afternoonSlots = [
-            [13, 15], [13, 45], [14, 15], [14, 45], [15, 15], [15, 45], [16, 20]
-        ];
-        const eveningSlots = [
-            [18, 0], [18, 30], [19, 0], [19, 30], [20, 0], [20, 30], [21, 15], [21, 45]
-        ];
+
+        const toMinutes = (hhmm) => {
+            const parts = String(hhmm).split(':');
+            return Number(parts[0]) * 60 + Number(parts[1]);
+        };
 
         const toInsert = [];
 
@@ -87,30 +91,20 @@ async function seedAllCinemasShowtimes() {
                     const bufferMinutes = 15;
                     const key = `${cinema.id}|${movie.id}|${dateStr}`;
                     const usedTimes = existingPerKey.get(key) || new Set();
-
-                    // Phim nổi bật (top 15) có 3 suất/ngày/cơ sở; các phim còn lại có 2 suất/ngày/cơ sở
-                    const targetCount = mIdx < 15 ? 3 : 2;
-                    if (usedTimes.size >= targetCount) continue;
+                    const usedMins = Array.from(usedTimes).map(toMinutes);
 
                     const seed = (cinema.id * 11 + movie.id * 7 + dIdx * 3);
-                    const candidateSlots = mIdx < 15
-                        ? [
-                            morningSlots[seed % morningSlots.length],
-                            afternoonSlots[(seed + 2) % afternoonSlots.length],
-                            eveningSlots[(seed + 4) % eveningSlots.length]
-                        ]
-                        : [
-                            afternoonSlots[seed % afternoonSlots.length],
-                            eveningSlots[(seed + 3) % eveningSlots.length]
-                        ];
 
-                    let added = usedTimes.size;
-                    for (let sIdx = 0; sIdx < candidateSlots.length && added < targetCount; sIdx++) {
-                        const [h, min] = candidateSlots[sIdx];
+                    for (let bIdx = 0; bIdx < timeBands.length; bIdx++) {
+                        const band = timeBands[bIdx];
+                        const hasBand = usedMins.some(m => m >= band.minStart && m <= band.minEnd);
+                        if (hasBand) continue;
+
+                        const [h, min] = band.slots[(seed + bIdx) % band.slots.length];
                         const timeTag = `${pad(h)}:${pad(min)}`;
                         if (usedTimes.has(timeTag)) continue;
 
-                        const room = cinemaRooms[(mIdx + sIdx + dIdx) % cinemaRooms.length];
+                        const room = cinemaRooms[(mIdx + bIdx + dIdx) % cinemaRooms.length];
                         const startTotalMin = h * 60 + min;
                         const endTotalMin = startTotalMin + duration + bufferMinutes;
 
@@ -150,7 +144,7 @@ async function seedAllCinemasShowtimes() {
                             'scheduled'
                         ]);
                         usedTimes.add(timeTag);
-                        added++;
+                        usedMins.push(startTotalMin);
                     }
                 }
             }
@@ -158,7 +152,7 @@ async function seedAllCinemasShowtimes() {
 
         console.log(`📌 Số suất chiếu mới cần bổ sung: ${toInsert.length.toLocaleString('vi-VN')} suất`);
 
-        const batchSize = 1000;
+        const batchSize = 2000;
         for (let i = 0; i < toInsert.length; i += batchSize) {
             const batch = toInsert.slice(i, i + batchSize);
             await conn.query(

@@ -13,8 +13,7 @@ class AuthController {
         if (portal === 'admin') {
             if (req.session.adminUser) {
                 const role = req.session.adminUser.role_name;
-                if (role === 'admin') return res.redirect('/admin/approvals');
-                if (role === 'manager') return res.redirect('/manager/dashboard');
+                if (role === 'admin' || role === 'manager') return res.redirect('/manager/dashboard');
                 return res.redirect('/staff/pos');
             }
         } else if (req.session.clientUser) {
@@ -121,21 +120,30 @@ class AuthController {
                 avatar: user.avatar
             };
 
+            // Tái tạo session ID chống Session Fixation nhưng vẫn giữ phiên cổng song song
+            const preservedSession = {
+                clientUser: req.session.clientUser || null,
+                adminUser: req.session.adminUser || null,
+                bookingData: req.session.bookingData || null,
+                returnTo: req.session.returnTo || null
+            };
+            await new Promise((resolve, reject) => {
+                req.session.regenerate((err) => (err ? reject(err) : resolve()));
+            });
+            if (preservedSession.clientUser) req.session.clientUser = preservedSession.clientUser;
+            if (preservedSession.adminUser) req.session.adminUser = preservedSession.adminUser;
+            if (preservedSession.bookingData) req.session.bookingData = preservedSession.bookingData;
+            if (preservedSession.returnTo) req.session.returnTo = preservedSession.returnTo;
+
             // Lưu vào phiên độc lập theo phân hệ để chạy song song Client và Admin/Manager
             const isBackofficeRole = ['admin', 'manager', 'staff'].includes(user.role_name);
             if (portal === 'admin' || isBackofficeRole) {
                 req.session.adminUser = sessionPayload;
-                if (isSafeRedirect(returnTo) && (returnTo.startsWith('/admin') || returnTo.startsWith('/manager') || returnTo.startsWith('/staff'))) {
-                    delete req.session.adminReturnTo;
-                    return res.redirect(returnTo);
-                }
-                if (user.role_name === 'admin') {
-                    return res.redirect('/admin/approvals');
-                } else if (user.role_name === 'manager') {
+                delete req.session.adminReturnTo;
+                if (user.role_name === 'admin' || user.role_name === 'manager') {
                     return res.redirect('/manager/dashboard');
-                } else {
-                    return res.redirect('/staff/pos');
                 }
+                return res.redirect('/staff/pos');
             } else {
                 req.session.clientUser = sessionPayload;
                 if (isSafeRedirect(returnTo)) {
@@ -278,6 +286,7 @@ class AuthController {
 
         if (portal === 'admin') {
             delete req.session.adminUser;
+            delete req.session.adminReturnTo;
             return req.session.save(() => {
                 res.redirect('/auth/login?portal=admin');
             });

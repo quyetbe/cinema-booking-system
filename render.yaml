@@ -8,6 +8,8 @@ services:
     envVars:
       - key: NODE_ENV
         value: production
+      - key: TZ
+        value: Asia/Ho_Chi_Minh
       - key: SESSION_SECRET
         generateValue: true
       - key: DB_HOST
