@@ -18,6 +18,9 @@
                     <div>
                         <h5 class="text-white fw-bold mb-1"><%= room.room_name %></h5>
                         <span class="badge bg-danger"><%= room.screen_type %></span>
+                        <% if (room.cinema_name) { %>
+                            <span class="badge bg-dark border border-secondary text-secondary ms-1"><%= room.cinema_name %></span>
+                        <% } %>
                     </div>
                     <span class="badge <%= room.status === 'active' ? 'bg-success' : 'bg-secondary' %>">
                         <%= room.status === 'active' ? 'Hoạt động' : 'Bảo trì' %>
@@ -59,6 +62,16 @@
             </div>
             <form action="/manager/rooms/create" method="POST">
                 <div class="modal-body">
+                    <div class="mb-3">
+                        <label class="form-label text-light small fw-bold">Cơ sở rạp <span class="text-danger">*</span></label>
+                        <select name="cinema_id" class="form-select bg-dark border-secondary text-white" required>
+                            <% const modalCinemas = (typeof adminCinemas !== 'undefined' && Array.isArray(adminCinemas)) ? adminCinemas : []; %>
+                            <% const modalCinemaId = typeof adminCinemaId !== 'undefined' ? adminCinemaId : null; %>
+                            <% modalCinemas.forEach(c => { %>
+                                <option value="<%= c.id %>" <%= (modalCinemaId ? Number(modalCinemaId) === Number(c.id) : Number(c.id) === 1) ? 'selected' : '' %>><%= c.name %> (<%= c.city %>)</option>
+                            <% }) %>
+                        </select>
+                    </div>
                     <div class="mb-3">
                         <label class="form-label text-light small fw-bold">Tên phòng chiếu <span class="text-danger">*</span></label>
                         <input type="text" name="room_name" class="form-control bg-dark border-secondary text-white" placeholder="VD: Phòng Chiếu 04 (4DX)" required>

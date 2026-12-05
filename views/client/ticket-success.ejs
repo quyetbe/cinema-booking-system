@@ -374,8 +374,16 @@
         } catch (e) {}
     }
 
-    // 1. Lắng nghe SSE thời gian thực (cập nhật ngay lập tức < 50ms khi Admin bấm Đã nhận tiền)
-    if (typeof EventSource !== 'undefined') {
+    function closeBookingStream() {
+        if (es) {
+            try { es.close(); } catch (e) {}
+            es = null;
+        }
+    }
+
+    function connectBookingStream() {
+        if (typeof EventSource === 'undefined' || finished || document.hidden) return;
+        if (es && es.readyState !== 2) return;
         es = new EventSource(`/booking/api/stream/${encodeURIComponent(bookingCode)}`);
         es.onmessage = (evt) => {
             try {
@@ -387,8 +395,25 @@
         };
     }
 
-    // 2. Fallback polling mỗi 3 giây phòng trường hợp SSE gián đoạn
-    pollTimer = setInterval(checkStatusOnce, 3000);
+    // 1. Lắng nghe SSE thời gian thực (cập nhật ngay lập tức < 50ms khi Admin bấm Đã nhận tiền)
+    connectBookingStream();
+    document.addEventListener('visibilitychange', () => {
+        if (document.hidden) {
+            closeBookingStream();
+        } else if (!finished) {
+            connectBookingStream();
+            checkStatusOnce();
+        }
+    });
+    window.addEventListener('pagehide', closeBookingStream);
+    window.addEventListener('beforeunload', closeBookingStream);
+
+    // 2. Fallback polling mỗi 3 giây khi tab đang mở và SSE gián đoạn
+    pollTimer = setInterval(() => {
+        if (!finished && !document.hidden && (!es || es.readyState !== 1)) {
+            checkStatusOnce();
+        }
+    }, 3000);
 })();
 </script>
 <% } %>

@@ -1,6 +1,6 @@
 const User = require('../models/User');
 const Booking = require('../models/Booking');
-const { run } = require('../database/db');
+const { query, run } = require('../database/db');
 const { getSystemSettings, formatPaymentMethod } = require('../services/paymentConfig');
 const { bookingEvents } = require('../services/bookingEvents');
 
@@ -132,11 +132,15 @@ class AdminController {
     // 2. Cài đặt hệ thống & Cấu hình thanh toán
     static async settings(req, res) {
         try {
-            const settings = await getSystemSettings();
+            const [settings, cinemas] = await Promise.all([
+                getSystemSettings(),
+                query("SELECT id, name, city, district, address FROM cinemas WHERE status = 'active' ORDER BY city ASC, id ASC")
+            ]);
 
             res.render('admin/settings', {
                 title: 'Cài Đặt Cấu Hình Hệ Thống & Thanh Toán',
                 settings,
+                cinemas,
                 error: req.query.error || null,
                 success: req.query.success || null
             });
@@ -196,8 +200,11 @@ class AdminController {
     // 3. Trang Duyệt Đơn Thanh Toán (chỉ lọc các đơn chờ xác nhận tiền)
     static async approvals(req, res) {
         try {
-            const bookings = await Booking.getAll('pending');
-            const counts = await Booking.getStatusCounts();
+            const cinemaId = req.adminCinemaId || null;
+            const [bookings, counts] = await Promise.all([
+                Booking.getAll('pending', cinemaId),
+                Booking.getStatusCounts(cinemaId)
+            ]);
 
             res.render('admin/audit-logs', {
                 title: 'Duyệt Đơn Thanh Toán (Admin / Manager)',
@@ -220,8 +227,11 @@ class AdminController {
             const statusFilter = ['pending', 'paid', 'cancelled'].includes(req.query.status)
                 ? req.query.status
                 : 'all';
-            const bookings = await Booking.getAll(statusFilter === 'all' ? null : statusFilter);
-            const counts = await Booking.getStatusCounts();
+            const cinemaId = req.adminCinemaId || null;
+            const [bookings, counts] = await Promise.all([
+                Booking.getAll(statusFilter === 'all' ? null : statusFilter, cinemaId),
+                Booking.getStatusCounts(cinemaId)
+            ]);
 
             res.render('admin/audit-logs', {
                 title: 'Nhật Ký Đơn Hàng & Giao Dịch',
@@ -244,8 +254,11 @@ class AdminController {
             const statusFilter = ['pending', 'paid', 'cancelled'].includes(req.query.status)
                 ? req.query.status
                 : 'all';
-            const bookings = await Booking.getAll(statusFilter === 'all' ? null : statusFilter);
-            const counts = await Booking.getStatusCounts();
+            const cinemaId = req.adminCinemaId || null;
+            const [bookings, counts] = await Promise.all([
+                Booking.getAll(statusFilter === 'all' ? null : statusFilter, cinemaId),
+                Booking.getStatusCounts(cinemaId)
+            ]);
 
             const enriched = bookings.map(b => ({
                 ...b,
@@ -297,7 +310,7 @@ class AdminController {
             const result = await Booking.confirmPayment(bookingId, adminId);
 
             if (wantsJson) {
-                const counts = await Booking.getStatusCounts();
+                const counts = await Booking.getStatusCounts(req.adminCinemaId || null);
                 return res.status(result.success ? 200 : 400).json({ ...result, counts });
             }
 
@@ -334,7 +347,7 @@ class AdminController {
             const result = await Booking.cancelBooking(bookingId, adminId, reason);
 
             if (wantsJson) {
-                const counts = await Booking.getStatusCounts();
+                const counts = await Booking.getStatusCounts(req.adminCinemaId || null);
                 return res.status(result.success ? 200 : 400).json({ ...result, counts });
             }
 

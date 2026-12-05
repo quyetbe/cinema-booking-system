@@ -663,8 +663,17 @@ function pruneExpiredPosShowtimes() {
 pruneExpiredPosShowtimes();
 setInterval(pruneExpiredPosShowtimes, 15000);
 
-if (typeof EventSource !== 'undefined') {
-    const posEs = new EventSource('/staff/api/showtimes/stream');
+let posEs = null;
+function closePosStream() {
+    if (posEs) {
+        try { posEs.close(); } catch (e) {}
+        posEs = null;
+    }
+}
+function connectPosStream() {
+    if (typeof EventSource === 'undefined' || document.hidden) return;
+    if (posEs && posEs.readyState !== 2) return;
+    posEs = new EventSource('/staff/api/showtimes/stream');
     posEs.onmessage = (evt) => {
         try {
             const payload = JSON.parse(evt.data);
@@ -681,6 +690,17 @@ if (typeof EventSource !== 'undefined') {
         } catch (e) {}
     };
 }
+connectPosStream();
+document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+        closePosStream();
+    } else {
+        pruneExpiredPosShowtimes();
+        connectPosStream();
+    }
+});
+window.addEventListener('pagehide', closePosStream);
+window.addEventListener('beforeunload', closePosStream);
 </script>
 
 <%- include('../layouts/footer') %>

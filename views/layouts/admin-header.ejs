@@ -152,6 +152,25 @@
                 </div>
                 <div class="d-flex align-items-center gap-2 gap-md-3">
                     <% if (typeof currentUser !== 'undefined' && currentUser && (currentUser.role_name === 'admin' || currentUser.role_name === 'manager')) { %>
+                        <%
+                            const topbarCinemas = (typeof adminCinemas !== 'undefined' && Array.isArray(adminCinemas)) ? adminCinemas : [];
+                            const topbarCities = [...new Set(topbarCinemas.map(c => c.city))];
+                            const currentAdminCinemaId = typeof adminCinemaId !== 'undefined' ? adminCinemaId : null;
+                        %>
+                        <!-- Bộ lọc Cơ Sở Rạp cho Admin / Manager -->
+                        <div class="d-none d-sm-flex align-items-center gap-1">
+                            <i class="fa-solid fa-location-dot text-danger small"></i>
+                            <select id="adminCinemaFilter" class="form-select form-select-sm border-secondary-subtle fw-semibold text-dark" style="min-width: 190px; max-width: 240px;" aria-label="Lọc theo cơ sở rạp" title="Lọc dữ liệu theo cơ sở rạp" onchange="changeAdminCinema(this.value)">
+                                <option value="all" <%= !currentAdminCinemaId ? 'selected' : '' %>>Tất cả cơ sở (<%= topbarCinemas.length %>)</option>
+                                <% topbarCities.forEach(city => { %>
+                                    <optgroup label="<%= city %>">
+                                        <% topbarCinemas.filter(c => c.city === city).forEach(c => { %>
+                                            <option value="<%= c.id %>" <%= Number(currentAdminCinemaId) === Number(c.id) ? 'selected' : '' %>><%= c.name %></option>
+                                        <% }) %>
+                                    </optgroup>
+                                <% }) %>
+                            </select>
+                        </div>
                         <% const approvalUrl = currentUser.role_name === 'manager' ? '/manager/approvals' : '/admin/approvals'; %>
                         <% const pCount = typeof pendingBookingsCount !== 'undefined' ? Number(pendingBookingsCount) : 0; %>
                         <!-- Chuông Thông Báo Đơn Vé Cần Duyệt (Real-time cho Admin & Manager) -->
@@ -205,6 +224,16 @@
                     const bd = document.getElementById('adminSidebarBackdrop');
                     if (sb) sb.classList.toggle('show');
                     if (bd) bd.classList.toggle('show');
+                }
+                function changeAdminCinema(val) {
+                    if (!val || val === 'all') {
+                        document.cookie = 'adminCinemaId=; path=/; max-age=0; SameSite=Lax';
+                    } else {
+                        document.cookie = 'adminCinemaId=' + encodeURIComponent(val) + '; path=/; max-age=' + (30 * 86400) + '; SameSite=Lax';
+                    }
+                    const url = new URL(window.location.href);
+                    url.searchParams.delete('cinema_id');
+                    window.location.href = url.toString();
                 }
             </script>
 

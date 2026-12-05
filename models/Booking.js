@@ -4,7 +4,32 @@ const QRCode = require('qrcode');
 const { emitBookingEvent } = require('../services/bookingEvents');
 const { formatPaymentMethod } = require('../services/paymentConfig');
 
+const CAPACITY_CACHE_TTL_MS = 30000;
+const capacityCache = new Map();
+
+async function getCachedCapacity(cid) {
+    const key = cid ? String(cid) : 'all';
+    const now = Date.now();
+    const cached = capacityCache.get(key);
+    if (cached && cached.expiresAt > now) {
+        return cached.value;
+    }
+    const row = await get(`
+        SELECT COALESCE(SUM(s.cnt * r.total_seats), 1) as capacity
+        FROM rooms r
+        JOIN (SELECT room_id, COUNT(*) AS cnt FROM showtimes WHERE status != 'cancelled' GROUP BY room_id) s
+          ON s.room_id = r.id
+        ${cid ? 'WHERE r.cinema_id = ?' : ''}
+    `, cid ? [cid] : []);
+    const cap = row ? Number(row.capacity || 1) : 1;
+    capacityCache.set(key, { value: cap, expiresAt: now + CAPACITY_CACHE_TTL_MS });
+    return cap;
+}
+
 class Booking {
+    static invalidateCapacityCache() {
+        capacityCache.clear();
+    }
     static async createBooking({
         userId = null,
         customerName,
@@ -248,21 +273,27 @@ class Booking {
         `, [bookingId]);
     }
 
-    static async getAll(statusFilter = null) {
-        let whereClause = '';
+    static async getAll(statusFilter = null, cinemaId = null) {
+        const conditions = [];
         const params = [];
         if (statusFilter === 'pending') {
-            whereClause = "WHERE b.payment_status = 'pending' AND b.booking_status != 'cancelled'";
+            conditions.push("b.payment_status = 'pending' AND b.booking_status != 'cancelled'");
         } else if (statusFilter === 'paid') {
-            whereClause = "WHERE b.payment_status = 'paid' AND b.booking_status != 'cancelled'";
+            conditions.push("b.payment_status = 'paid' AND b.booking_status != 'cancelled'");
         } else if (statusFilter === 'cancelled') {
-            whereClause = "WHERE b.booking_status = 'cancelled' OR b.payment_status = 'failed'";
+            conditions.push("(b.booking_status = 'cancelled' OR b.payment_status = 'failed')");
         }
+        if (cinemaId) {
+            conditions.push('r.cinema_id = ?');
+            params.push(Number(cinemaId));
+        }
+        const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
 
         return await query(`
             SELECT b.*, 
                    m.title as movie_title,
                    r.room_name,
+                   c.name as cinema_name,
                    st.start_time,
                    conf.full_name as confirmed_by_name,
                    (SELECT COUNT(*) FROM tickets WHERE booking_id = b.id) as ticket_count
@@ -270,21 +301,30 @@ class Booking {
             JOIN showtimes st ON b.showtime_id = st.id
             JOIN movies m ON st.movie_id = m.id
             JOIN rooms r ON st.room_id = r.id
+            LEFT JOIN cinemas c ON r.cinema_id = c.id
             LEFT JOIN users conf ON b.confirmed_by = conf.id
             ${whereClause}
             ORDER BY CASE WHEN b.payment_status = 'pending' AND b.booking_status != 'cancelled' THEN 0 ELSE 1 END, b.created_at DESC
         `, params);
     }
 
-    static async getStatusCounts() {
+    static async getStatusCounts(cinemaId = null) {
+        const joinSql = cinemaId
+            ? 'JOIN showtimes st ON b.showtime_id = st.id JOIN rooms r ON st.room_id = r.id'
+            : '';
+        const whereSql = cinemaId ? 'WHERE r.cinema_id = ?' : '';
+        const params = cinemaId ? [Number(cinemaId)] : [];
+
         const row = await get(`
             SELECT
                 COUNT(*) as total,
-                SUM(CASE WHEN payment_status = 'pending' AND booking_status != 'cancelled' THEN 1 ELSE 0 END) as pending,
-                SUM(CASE WHEN payment_status = 'paid' AND booking_status != 'cancelled' THEN 1 ELSE 0 END) as paid,
-                SUM(CASE WHEN booking_status = 'cancelled' OR payment_status = 'failed' THEN 1 ELSE 0 END) as cancelled
-            FROM bookings
-        `);
+                SUM(CASE WHEN b.payment_status = 'pending' AND b.booking_status != 'cancelled' THEN 1 ELSE 0 END) as pending,
+                SUM(CASE WHEN b.payment_status = 'paid' AND b.booking_status != 'cancelled' THEN 1 ELSE 0 END) as paid,
+                SUM(CASE WHEN b.booking_status = 'cancelled' OR b.payment_status = 'failed' THEN 1 ELSE 0 END) as cancelled
+            FROM bookings b
+            ${joinSql}
+            ${whereSql}
+        `, params);
         return {
             total: Number(row?.total || 0),
             pending: Number(row?.pending || 0),
@@ -381,7 +421,13 @@ class Booking {
     }
 
     // Thống kê tổng hợp cho Dashboard của Manager
-    static async getDashboardStats() {
+    static async getDashboardStats(cinemaId = null) {
+        const cid = cinemaId ? Number(cinemaId) : null;
+        const bookingCinemaJoin = cid ? 'JOIN showtimes st ON b.showtime_id = st.id JOIN rooms r ON st.room_id = r.id' : '';
+        const topCinemaJoin = cid ? 'JOIN rooms r ON st.room_id = r.id' : '';
+        const bookingCinemaAnd = cid ? 'AND r.cinema_id = ?' : '';
+        const cidParam = cid ? [cid] : [];
+
         const pad = (n) => String(n).padStart(2, '0');
         const now = new Date();
         const todayStartDate = new Date(now.getFullYear(), now.getMonth(), now.getDate());
@@ -423,7 +469,8 @@ class Booking {
             todayStats,
             monthStats,
             ticketsSold,
-            occupancyData,
+            soldTicketsRow,
+            capCount,
             rows,
             monthRows,
             topMovies,
@@ -432,65 +479,71 @@ class Booking {
             // Tổng doanh thu & tổng vé bán
             get(`
                 SELECT 
-                    COALESCE(SUM(total_amount), 0) as total_revenue,
-                    COUNT(id) as total_bookings
-                FROM bookings
-                WHERE payment_status = 'paid' AND booking_status != 'cancelled'
-            `),
+                    COALESCE(SUM(b.total_amount), 0) as total_revenue,
+                    COUNT(b.id) as total_bookings
+                FROM bookings b
+                ${bookingCinemaJoin}
+                WHERE b.payment_status = 'paid' AND b.booking_status != 'cancelled' ${bookingCinemaAnd}
+            `, cidParam),
             // Doanh thu hôm nay (range scan SARGable)
             get(`
                 SELECT 
-                    COALESCE(SUM(total_amount), 0) as today_revenue,
-                    COUNT(id) as today_bookings
-                FROM bookings
-                WHERE payment_status = 'paid' AND booking_status != 'cancelled'
-                  AND created_at >= ? AND created_at < ?
-            `, [todayStart, tomorrowStart]),
+                    COALESCE(SUM(b.total_amount), 0) as today_revenue,
+                    COUNT(b.id) as today_bookings
+                FROM bookings b
+                ${bookingCinemaJoin}
+                WHERE b.payment_status = 'paid' AND b.booking_status != 'cancelled'
+                  AND b.created_at >= ? AND b.created_at < ? ${bookingCinemaAnd}
+            `, [todayStart, tomorrowStart, ...cidParam]),
             // Doanh thu tháng hiện tại (range scan SARGable)
             get(`
                 SELECT 
-                    COALESCE(SUM(total_amount), 0) as month_revenue,
-                    COUNT(id) as month_bookings
-                FROM bookings
-                WHERE payment_status = 'paid' AND booking_status != 'cancelled'
-                  AND created_at >= ? AND created_at < ?
-            `, [currentMonthStart, nextMonthStart]),
+                    COALESCE(SUM(b.total_amount), 0) as month_revenue,
+                    COUNT(b.id) as month_bookings
+                FROM bookings b
+                ${bookingCinemaJoin}
+                WHERE b.payment_status = 'paid' AND b.booking_status != 'cancelled'
+                  AND b.created_at >= ? AND b.created_at < ? ${bookingCinemaAnd}
+            `, [currentMonthStart, nextMonthStart, ...cidParam]),
             // Tổng số vé bán được
             get(`
                 SELECT COUNT(t.id) as count
                 FROM tickets t
                 JOIN bookings b ON t.booking_id = b.id
-                WHERE b.payment_status = 'paid' AND b.booking_status != 'cancelled'
-            `),
-            // Tỷ lệ lấp đầy rạp (%) = (Tổng vé đã bán / Tổng ghế khả dụng của các suất chiếu đang/đã mở) * 100
+                ${bookingCinemaJoin}
+                WHERE b.payment_status = 'paid' AND b.booking_status != 'cancelled' ${bookingCinemaAnd}
+            `, cidParam),
+            // Vé đã bán (tổng hợp sức chứa được cache 30s để tránh quét 116k dòng showtimes mỗi lần mở Dashboard)
             get(`
-                SELECT 
-                    (SELECT COUNT(*) FROM tickets t JOIN bookings b ON t.booking_id = b.id WHERE b.booking_status != 'cancelled') as sold_tickets,
-                    (SELECT COALESCE(SUM(s.cnt * r.total_seats), 1)
-                     FROM rooms r
-                     JOIN (SELECT room_id, COUNT(*) AS cnt FROM showtimes WHERE status != 'cancelled' GROUP BY room_id) s
-                       ON s.room_id = r.id) as capacity
-            `),
+                SELECT COUNT(*) as sold_tickets
+                FROM tickets t
+                JOIN bookings b ON t.booking_id = b.id
+                ${bookingCinemaJoin}
+                WHERE b.booking_status != 'cancelled' ${bookingCinemaAnd}
+            `, cidParam),
+            getCachedCapacity(cid),
             // Doanh thu theo ngày (7 ngày)
             query(`
-                SELECT DATE_FORMAT(created_at, '%Y-%m-%d') as date_str,
-                       COALESCE(SUM(total_amount), 0) as revenue,
-                       COUNT(id) as booking_count
-                FROM bookings
-                WHERE payment_status = 'paid' AND booking_status != 'cancelled'
-                  AND created_at >= ? AND created_at < ?
-                GROUP BY DATE_FORMAT(created_at, '%Y-%m-%d')
-            `, [sevenDaysStart, tomorrowStart]),
+                SELECT DATE_FORMAT(b.created_at, '%Y-%m-%d') as date_str,
+                       COALESCE(SUM(b.total_amount), 0) as revenue,
+                       COUNT(b.id) as booking_count
+                FROM bookings b
+                ${bookingCinemaJoin}
+                WHERE b.payment_status = 'paid' AND b.booking_status != 'cancelled'
+                  AND b.created_at >= ? AND b.created_at < ? ${bookingCinemaAnd}
+                GROUP BY DATE_FORMAT(b.created_at, '%Y-%m-%d')
+            `, [sevenDaysStart, tomorrowStart, ...cidParam]),
             // Doanh thu theo tháng (12 tháng gần nhất)
             query(`
-                SELECT DATE_FORMAT(created_at, '%Y-%m') as month_str,
-                       COALESCE(SUM(total_amount), 0) as revenue,
-                       COUNT(id) as booking_count
-                FROM bookings
-                WHERE payment_status = 'paid' AND booking_status != 'cancelled'
-                  AND created_at >= ? AND created_at < ?
-                GROUP BY DATE_FORMAT(created_at, '%Y-%m')
-            `, [twelveMonthsStart, nextMonthStart]),
+                SELECT DATE_FORMAT(b.created_at, '%Y-%m') as month_str,
+                       COALESCE(SUM(b.total_amount), 0) as revenue,
+                       COUNT(b.id) as booking_count
+                FROM bookings b
+                ${bookingCinemaJoin}
+                WHERE b.payment_status = 'paid' AND b.booking_status != 'cancelled'
+                  AND b.created_at >= ? AND b.created_at < ? ${bookingCinemaAnd}
+                GROUP BY DATE_FORMAT(b.created_at, '%Y-%m')
+            `, [twelveMonthsStart, nextMonthStart, ...cidParam]),
             // Top 5 phim có doanh thu cao nhất (tổng hợp trước theo movie_id tránh nhân bản tổng tiền & subquery từng dòng)
             query(`
                 SELECT 
@@ -502,7 +555,8 @@ class Booking {
                     SELECT st.movie_id, SUM(b.total_amount) as movie_revenue
                     FROM bookings b
                     JOIN showtimes st ON b.showtime_id = st.id
-                    WHERE b.payment_status = 'paid' AND b.booking_status != 'cancelled'
+                    ${topCinemaJoin}
+                    WHERE b.payment_status = 'paid' AND b.booking_status != 'cancelled' ${bookingCinemaAnd}
                     GROUP BY st.movie_id
                 ) rev ON rev.movie_id = m.id
                 LEFT JOIN (
@@ -510,12 +564,13 @@ class Booking {
                     FROM tickets t
                     JOIN bookings b ON t.booking_id = b.id
                     JOIN showtimes st ON b.showtime_id = st.id
-                    WHERE b.payment_status = 'paid' AND b.booking_status != 'cancelled'
+                    ${topCinemaJoin}
+                    WHERE b.payment_status = 'paid' AND b.booking_status != 'cancelled' ${bookingCinemaAnd}
                     GROUP BY st.movie_id
                 ) tkt ON tkt.movie_id = m.id
                 ORDER BY movie_revenue DESC, tickets_sold DESC
                 LIMIT 5
-            `),
+            `, cid ? [cid, cid] : []),
             // Thống kê theo loại vé (regular, vip, sweetbox)
             query(`
                 SELECT 
@@ -524,13 +579,13 @@ class Booking {
                 FROM tickets t
                 JOIN seats s ON t.seat_id = s.id
                 JOIN bookings b ON t.booking_id = b.id
-                WHERE b.booking_status != 'cancelled'
+                ${bookingCinemaJoin}
+                WHERE b.booking_status != 'cancelled' ${bookingCinemaAnd}
                 GROUP BY s.seat_type
-            `)
+            `, cidParam)
         ]);
 
-        const soldCount = occupancyData ? Number(occupancyData.sold_tickets || 0) : 0;
-        const capCount = occupancyData ? Number(occupancyData.capacity || 1) : 1;
+        const soldCount = soldTicketsRow ? Number(soldTicketsRow.sold_tickets || 0) : 0;
         const occupancyRate = capCount > 0 ? Math.min(100, Math.round((soldCount / capCount) * 1000) / 10) : 0;
 
         const rowMap = new Map();

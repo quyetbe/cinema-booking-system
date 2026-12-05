@@ -8,7 +8,7 @@
             <div>
                 <div class="text-secondary small fw-bold text-uppercase mb-1">Tổng Doanh Thu</div>
                 <div class="fs-4 fw-extrabold text-white"><%= Number(stats.totalRevenue).toLocaleString('vi-VN') %> đ</div>
-                <div class="small text-success mt-1"><i class="fa-solid fa-arrow-trend-up me-1"></i> Toàn hệ thống</div>
+                <div class="small text-success mt-1"><i class="fa-solid fa-arrow-trend-up me-1"></i> <%= (typeof adminSelectedCinema !== 'undefined' && adminSelectedCinema) ? adminSelectedCinema.name : 'Toàn hệ thống' %></div>
             </div>
             <div class="stat-icon icon-blue">
                 <i class="fa-solid fa-money-bill-wave"></i>

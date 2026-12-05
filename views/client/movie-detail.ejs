@@ -367,9 +367,18 @@
     pruneExpiredShowtimes();
     setInterval(pruneExpiredShowtimes, 15000);
 
-    if (typeof EventSource !== 'undefined') {
-        const es = new EventSource(`/movies/${MOVIE_ID}/api/showtimes/stream`);
-        es.onmessage = (evt) => {
+    let movieEs = null;
+    function closeMovieStream() {
+        if (movieEs) {
+            try { movieEs.close(); } catch (e) {}
+            movieEs = null;
+        }
+    }
+    function connectMovieStream() {
+        if (typeof EventSource === 'undefined' || document.hidden) return;
+        if (movieEs && movieEs.readyState !== 2) return;
+        movieEs = new EventSource(`/movies/${MOVIE_ID}/api/showtimes/stream`);
+        movieEs.onmessage = (evt) => {
             try {
                 const payload = JSON.parse(evt.data);
                 if (payload && payload.type && payload.type !== 'connected') {
@@ -378,6 +387,17 @@
             } catch (e) {}
         };
     }
+    connectMovieStream();
+    document.addEventListener('visibilitychange', () => {
+        if (document.hidden) {
+            closeMovieStream();
+        } else {
+            pruneExpiredShowtimes();
+            connectMovieStream();
+        }
+    });
+    window.addEventListener('pagehide', closeMovieStream);
+    window.addEventListener('beforeunload', closeMovieStream);
 })();
 </script>
 

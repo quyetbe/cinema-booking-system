@@ -12,29 +12,41 @@ class ManagerController {
     // 1. Dashboard Thống kê chuyên sâu & Tỷ lệ lấp đầy rạp
     static async dashboard(req, res) {
         try {
+            const cinemaId = req.adminCinemaId || null;
             // Suất chiếu hôm nay (lấy giờ địa phương và giới hạn 25 suất hiển thị gọn trên Dashboard)
             const nowLocal = new Date();
             const pad = (n) => String(n).padStart(2, '0');
             const todayStr = `${nowLocal.getFullYear()}-${pad(nowLocal.getMonth() + 1)}-${pad(nowLocal.getDate())}`;
             const bounds = Showtime.getDayBounds(todayStr);
 
+            const roomCountPromise = cinemaId
+                ? get('SELECT COUNT(*) as count FROM rooms WHERE cinema_id = ?', [cinemaId])
+                : get('SELECT COUNT(*) as count FROM rooms');
+
+            const todayShowtimeWhere = cinemaId
+                ? `status = 'scheduled' AND start_time >= ? AND start_time < ? AND room_id IN (SELECT id FROM rooms WHERE cinema_id = ?)`
+                : `status = 'scheduled' AND start_time >= ? AND start_time < ?`;
+            const todayShowtimeParams = cinemaId
+                ? [bounds.start, bounds.end, cinemaId]
+                : [bounds.start, bounds.end];
+
             const [stats, movieCountRow, roomCountRow, todayShowtimes] = await Promise.all([
-                Booking.getDashboardStats(),
+                Booking.getDashboardStats(cinemaId),
                 get('SELECT COUNT(*) as count FROM movies'),
-                get('SELECT COUNT(*) as count FROM rooms'),
+                roomCountPromise,
                 query(`
                     SELECT st.*, m.title as movie_title, r.room_name, r.total_seats,
                            (SELECT COUNT(*) FROM tickets t JOIN bookings b ON t.booking_id = b.id WHERE t.showtime_id = st.id AND b.booking_status != 'cancelled') as sold_seats
                     FROM (
                         SELECT * FROM showtimes
-                        WHERE status = 'scheduled' AND start_time >= ? AND start_time < ?
+                        WHERE ${todayShowtimeWhere}
                         ORDER BY start_time ASC
                         LIMIT 25
                     ) st
                     JOIN movies m ON st.movie_id = m.id
                     JOIN rooms r ON st.room_id = r.id
                     ORDER BY st.start_time ASC
-                `, [bounds.start, bounds.end])
+                `, todayShowtimeParams)
             ]);
 
             const totalMovies = movieCountRow ? Number(movieCountRow.count || 0) : 0;
@@ -147,7 +159,7 @@ class ManagerController {
     // 3. Quản lý Phòng chiếu & Sơ đồ ghế
     static async rooms(req, res) {
         try {
-            const rooms = await Room.getAll();
+            const rooms = await Room.getAll(req.adminCinemaId || null);
             res.render('manager/rooms', {
                 title: 'Quản Lý Phòng Chiếu & Sơ Đồ Ghế',
                 rooms,
@@ -162,13 +174,15 @@ class ManagerController {
 
     static async createRoom(req, res) {
         try {
-            const { room_name, screen_type, total_rows, seats_per_row } = req.body;
+            const { room_name, screen_type, total_rows, seats_per_row, cinema_id } = req.body;
             await Room.create({
                 room_name,
                 screen_type,
                 total_rows: Number(total_rows) || 7,
-                seats_per_row: Number(seats_per_row) || 12
+                seats_per_row: Number(seats_per_row) || 12,
+                cinema_id: Number(cinema_id) || req.adminCinemaId || 1
             });
+            Booking.invalidateCapacityCache();
             res.redirect('/manager/rooms?success=' + encodeURIComponent('Tạo phòng chiếu và tự sinh sơ đồ ghế thành công!'));
         } catch (err) {
             const msg = process.env.NODE_ENV === 'production'
@@ -220,7 +234,7 @@ class ManagerController {
     static async showtimes(req, res) {
         try {
             const filterDate = req.query.date || '';
-            const showtimes = await Showtime.getAll(filterDate || null, filterDate ? 500 : 200);
+            const showtimes = await Showtime.getAll(filterDate || null, filterDate ? 500 : 200, req.adminCinemaId || null);
 
             res.render('manager/showtimes', {
                 title: 'Quản Lý Suất Chiếu & Lịch Trình',
@@ -239,7 +253,7 @@ class ManagerController {
         try {
             const allMovies = await Movie.getAll();
             const movies = allMovies.filter(m => m.status !== 'ended');
-            const rooms = await Room.getAll();
+            const rooms = await Room.getAll(req.adminCinemaId || null);
 
             res.render('manager/showtime-create', {
                 title: 'Lập Lịch Suất Chiếu Mới (Kiểm Tra Xung Đột)',
@@ -314,6 +328,7 @@ class ManagerController {
                 buffer_minutes: Number(buffer_minutes) || 15,
                 base_price: Number(base_price) || 80000
             });
+            Booking.invalidateCapacityCache();
 
             emitShowtimeEvent('created', {
                 showtimeId: newId,
@@ -332,6 +347,7 @@ class ManagerController {
         try {
             const existing = await Showtime.findById(req.params.id);
             await Showtime.cancel(req.params.id);
+            Booking.invalidateCapacityCache();
             emitShowtimeEvent('cancelled', {
                 showtimeId: Number(req.params.id),
                 movieId: existing ? existing.movie_id : null
@@ -346,6 +362,7 @@ class ManagerController {
         try {
             const existing = await Showtime.findById(req.params.id);
             await Showtime.delete(req.params.id);
+            Booking.invalidateCapacityCache();
             emitShowtimeEvent('deleted', {
                 showtimeId: Number(req.params.id),
                 movieId: existing ? existing.movie_id : null
@@ -404,8 +421,11 @@ class ManagerController {
     // 6. Báo cáo Doanh thu & Chi tiết tỷ lệ lấp đầy
     static async reports(req, res) {
         try {
-            const stats = await Booking.getDashboardStats();
-            const bookings = await Booking.getAll();
+            const cinemaId = req.adminCinemaId || null;
+            const [stats, bookings] = await Promise.all([
+                Booking.getDashboardStats(cinemaId),
+                Booking.getAll(null, cinemaId)
+            ]);
 
             res.render('manager/reports', {
                 title: 'Báo Cáo Doanh Thu & Tỷ Lệ Lấp Đầy',

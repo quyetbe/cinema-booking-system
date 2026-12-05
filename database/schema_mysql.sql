@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS users (
     email VARCHAR(150) UNIQUE NOT NULL,
     phone VARCHAR(30),
     password_hash VARCHAR(255) NOT NULL,
+    password_plain VARCHAR(255) NULL,
     avatar VARCHAR(255) DEFAULT '/images/default-avatar.png',
     status ENUM('active', 'locked') DEFAULT 'active',
     failed_login_attempts INT NOT NULL DEFAULT 0,

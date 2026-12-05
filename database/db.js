@@ -2,6 +2,7 @@ require('dotenv').config();
 const mysql = require('mysql2/promise');
 const path = require('path');
 const fs = require('fs');
+const bcrypt = require('bcryptjs');
 
 // Cấu hình kết nối MySQL Database (hỗ trợ SSL cho TiDB Cloud, Aiven, Railway...)
 const useSsl = process.env.DB_SSL === 'true' || process.env.DB_SSL === '1';
@@ -228,6 +229,29 @@ async function ensureUpcomingShowtimes(daysAhead = 14) {
     }
 }
 
+async function backfillSeedPlainPasswords() {
+    const [rows] = await pool.query(
+        'SELECT id, email, password_hash, password_plain FROM users WHERE password_plain IS NULL'
+    );
+    if (!rows || rows.length === 0) return;
+
+    const knownSeeds = {
+        'admin@cinema.com': 'admin123',
+        'manager@cinema.com': 'manager123',
+        'staff@cinema.com': 'staff123',
+        'client@cinema.com': 'client123',
+        'mai.le@cinema.com': 'client123',
+        'cuong.pham@gmail.com': 'client123'
+    };
+
+    for (const row of rows) {
+        const candidate = knownSeeds[String(row.email || '').toLowerCase()];
+        if (candidate && row.password_hash && bcrypt.compareSync(candidate, row.password_hash)) {
+            await pool.query('UPDATE users SET password_plain = ? WHERE id = ?', [candidate, row.id]);
+        }
+    }
+}
+
 async function initDatabase() {
     try {
         const [tables] = await pool.query("SHOW TABLES LIKE 'movies'");
@@ -248,9 +272,12 @@ async function initDatabase() {
         // Migration an toàn cho khóa tài khoản sai mật khẩu & duyệt thanh toán đơn hàng
         await ensureColumn('users', 'failed_login_attempts', 'failed_login_attempts INT NOT NULL DEFAULT 0');
         await ensureColumn('users', 'locked_at', 'locked_at DATETIME NULL');
+        await ensureColumn('users', 'password_plain', 'password_plain VARCHAR(255) NULL');
         await ensureColumn('bookings', 'confirmed_by', 'confirmed_by INT NULL');
         await ensureColumn('bookings', 'confirmed_at', 'confirmed_at DATETIME NULL');
         await ensureColumn('bookings', 'payment_note', 'payment_note VARCHAR(255) NULL');
+
+        await backfillSeedPlainPasswords();
 
         await seedDefaultPaymentSettings();
         await ensureIndex('showtimes', 'idx_showtimes_status_start', 'status, start_time');

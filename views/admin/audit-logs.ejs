@@ -474,8 +474,17 @@ window.addEventListener('cinestar:booking-change', (evt) => {
         refreshBookingsTable(false);
     }
 });
-// Fallback đồng bộ bảng định kỳ mỗi 8 giây
-setInterval(() => refreshBookingsTable(false), 8000);
+document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) {
+        refreshBookingsTable(false);
+    }
+});
+// Chỉ đồng bộ định kỳ mỗi 8 giây khi tab đang hiển thị và SSE chưa kết nối ổn định
+setInterval(() => {
+    if (!document.hidden && !window.__cinestarAdminSseConnected) {
+        refreshBookingsTable(false);
+    }
+}, 8000);
 </script>
 
 <%- include('../layouts/admin-footer') %>

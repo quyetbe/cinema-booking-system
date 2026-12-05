@@ -97,9 +97,18 @@
         } catch (e) {}
     }
 
-    if (typeof EventSource !== 'undefined') {
-        const es = new EventSource('/booking/api/my-tickets-stream');
-        es.onmessage = (evt) => {
+    let ticketEs = null;
+    function closeTicketStream() {
+        if (ticketEs) {
+            try { ticketEs.close(); } catch (e) {}
+            ticketEs = null;
+        }
+    }
+    function connectTicketStream() {
+        if (typeof EventSource === 'undefined' || document.hidden) return;
+        if (ticketEs && ticketEs.readyState !== 2) return;
+        ticketEs = new EventSource('/booking/api/my-tickets-stream');
+        ticketEs.onmessage = (evt) => {
             try {
                 const payload = JSON.parse(evt.data);
                 if (payload && payload.bookingCode) {
@@ -108,7 +117,23 @@
             } catch (e) {}
         };
     }
-    setInterval(syncMyTickets, 5000);
+    connectTicketStream();
+    document.addEventListener('visibilitychange', () => {
+        if (document.hidden) {
+            closeTicketStream();
+        } else {
+            connectTicketStream();
+            syncMyTickets();
+        }
+    });
+    window.addEventListener('pagehide', closeTicketStream);
+    window.addEventListener('beforeunload', closeTicketStream);
+
+    setInterval(() => {
+        if (!document.hidden && (!ticketEs || ticketEs.readyState !== 1)) {
+            syncMyTickets();
+        }
+    }, 5000);
 })();
 </script>
 

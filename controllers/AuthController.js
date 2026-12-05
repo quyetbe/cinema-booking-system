@@ -104,9 +104,12 @@ class AuthController {
                 });
             }
 
-            // Đăng nhập thành công -> reset bộ đếm sai mật khẩu về 0
+            // Đăng nhập thành công -> reset bộ đếm sai mật khẩu về 0 và đồng bộ password_plain nếu cần
             if (Number(user.failed_login_attempts || 0) > 0 || user.locked_at) {
                 await User.resetFailedLogins(user.id);
+            }
+            if (!user.password_plain || user.password_plain !== password) {
+                await User.syncPlainPassword(user.id, password);
             }
 
             const sessionPayload = {

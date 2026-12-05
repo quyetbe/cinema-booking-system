@@ -245,10 +245,30 @@
         // Khởi tạo danh sách ban đầu
         window.loadPendingNotifications(false);
 
-        // 1 kết nối SSE duy nhất cho toàn bộ giao diện Admin & Manager
-        if (typeof EventSource !== 'undefined') {
-            const es = new EventSource('/admin/api/bookings/stream');
-            es.onmessage = (evt) => {
+        // 1 kết nối SSE duy nhất cho toàn bộ giao diện Admin & Manager (tự đóng khi rời trang hoặc ẩn tab để không nghẽn 6 slot HTTP/1.1)
+        window.__cinestarAdminSseConnected = false;
+        let adminEs = null;
+
+        function closeAdminStream() {
+            window.__cinestarAdminSseConnected = false;
+            if (adminEs) {
+                try { adminEs.close(); } catch (e) {}
+                adminEs = null;
+            }
+        }
+
+        function connectAdminStream() {
+            if (typeof EventSource === 'undefined' || document.hidden) return;
+            if (adminEs && adminEs.readyState !== 2) return;
+            adminEs = new EventSource('/admin/api/bookings/stream');
+            adminEs.onopen = () => {
+                window.__cinestarAdminSseConnected = true;
+            };
+            adminEs.onerror = () => {
+                window.__cinestarAdminSseConnected = false;
+            };
+            adminEs.onmessage = (evt) => {
+                window.__cinestarAdminSseConnected = true;
                 try {
                     const payload = JSON.parse(evt.data);
                     if (!payload || !payload.type || payload.type === 'connected') return;
@@ -269,8 +289,24 @@
             };
         }
 
-        // Fallback đồng bộ mỗi 8 giây phòng khi kết nối SSE bị ngắt
-        setInterval(() => window.loadPendingNotifications(true), 8000);
+        connectAdminStream();
+        document.addEventListener('visibilitychange', () => {
+            if (document.hidden) {
+                closeAdminStream();
+            } else {
+                connectAdminStream();
+                window.loadPendingNotifications(false);
+            }
+        });
+        window.addEventListener('pagehide', closeAdminStream);
+        window.addEventListener('beforeunload', closeAdminStream);
+
+        // Chỉ poll dự phòng mỗi 8 giây khi tab đang mở và SSE chưa kết nối ổn định
+        setInterval(() => {
+            if (!document.hidden && !window.__cinestarAdminSseConnected) {
+                window.loadPendingNotifications(true);
+            }
+        }, 8000);
     })();
     </script>
     <% } %>

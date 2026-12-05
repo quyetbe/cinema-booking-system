@@ -41,11 +41,14 @@
             <div class="col-md-6">
                 <label class="form-label text-light small fw-bold">Mật khẩu <%= isEdit ? '(Để trống nếu giữ nguyên)' : '*' %></label>
                 <div class="input-group">
-                    <input type="password" name="password" class="form-control bg-dark border-secondary text-white" placeholder="••••••••" <%= isEdit ? '' : 'required' %>>
+                    <input type="password" name="password" class="form-control bg-dark border-secondary text-white" value="<%= isEdit ? (user.password_plain || '') : '' %>" autocomplete="new-password" placeholder="<%= isEdit ? (user.password_plain ? '' : 'Chưa lưu mật khẩu cũ — nhập mới để đặt lại') : 'Nhập mật khẩu...' %>" <%= isEdit ? '' : 'required' %>>
                     <button type="button" class="btn btn-outline-secondary border-secondary" data-toggle-password aria-label="Hiển thị mật khẩu" title="Hiển thị mật khẩu">
                         <i class="fa-solid fa-eye"></i>
                     </button>
                 </div>
+                <% if (isEdit && !user.password_plain) { %>
+                    <div class="form-text text-muted small">Tài khoản cũ tạo trước khi bật lưu mật khẩu — sẽ tự hiển thị sau khi người dùng đăng nhập lại hoặc Admin nhập mật khẩu mới.</div>
+                <% } %>
             </div>
 
             <div class="col-md-6">

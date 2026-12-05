@@ -22,25 +22,30 @@ function getDayBounds(dateStr) {
 }
 
 class Showtime {
-    static async getAll(filterDate = null, limit = null) {
+    static async getAll(filterDate = null, limit = null, cinemaId = null) {
         const bounds = filterDate ? getDayBounds(filterDate) : null;
-        let innerWhere = '';
+        const innerConds = [];
         const innerParams = [];
         if (bounds) {
-            innerWhere = ` WHERE start_time >= ? AND start_time < ?`;
+            innerConds.push('start_time >= ? AND start_time < ?');
             innerParams.push(bounds.start, bounds.end);
         } else if (filterDate) {
-            innerWhere = ` WHERE DATE(start_time) = DATE(?)`;
+            innerConds.push('DATE(start_time) = DATE(?)');
             innerParams.push(filterDate);
         }
+        if (cinemaId) {
+            innerConds.push('room_id IN (SELECT id FROM rooms WHERE cinema_id = ?)');
+            innerParams.push(Number(cinemaId));
+        }
 
+        const innerWhere = innerConds.length ? ` WHERE ${innerConds.join(' AND ')}` : '';
         const params = [...innerParams];
         let fromClause;
         if (limit) {
             fromClause = `(SELECT * FROM showtimes${innerWhere} ORDER BY start_time DESC LIMIT ?) st`;
             params.push(Number(limit));
         } else {
-            fromClause = `showtimes st${innerWhere.replace(/start_time/g, 'st.start_time')}`;
+            fromClause = `showtimes st${innerWhere.replace(/\b(start_time|room_id)\b/g, 'st.$1')}`;
         }
 
         const sql = `

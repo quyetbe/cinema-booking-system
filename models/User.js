@@ -39,22 +39,30 @@ class User {
         const salt = bcrypt.genSaltSync(10);
         const password_hash = bcrypt.hashSync(password, salt);
         const result = await run(`
-            INSERT INTO users (role_id, full_name, email, phone, password_hash, status)
-            VALUES (?, ?, ?, ?, ?, ?)
-        `, [role_id, full_name, email, phone, password_hash, status]);
+            INSERT INTO users (role_id, full_name, email, phone, password_hash, password_plain, status)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+        `, [role_id, full_name, email, phone, password_hash, password, status]);
         return result.lastInsertRowid;
     }
 
     static async update(id, { full_name, phone, role_id, status, password }) {
         const resetLockSql = status === 'active' ? ', failed_login_attempts = 0, locked_at = NULL' : '';
         if (password && password.trim() !== '') {
+            const existing = await get('SELECT password_plain FROM users WHERE id = ?', [id]);
+            if (existing && existing.password_plain === password) {
+                return await run(`
+                    UPDATE users
+                    SET full_name = ?, phone = ?, role_id = ?, status = ?${resetLockSql}
+                    WHERE id = ?
+                `, [full_name, phone, role_id, status, id]);
+            }
             const salt = bcrypt.genSaltSync(10);
             const password_hash = bcrypt.hashSync(password, salt);
             return await run(`
                 UPDATE users
-                SET full_name = ?, phone = ?, role_id = ?, status = ?, password_hash = ?${resetLockSql}
+                SET full_name = ?, phone = ?, role_id = ?, status = ?, password_hash = ?, password_plain = ?${resetLockSql}
                 WHERE id = ?
-            `, [full_name, phone, role_id, status, password_hash, id]);
+            `, [full_name, phone, role_id, status, password_hash, password, id]);
         } else {
             return await run(`
                 UPDATE users
@@ -119,7 +127,11 @@ class User {
     static async changePassword(id, newPassword) {
         const salt = bcrypt.genSaltSync(10);
         const hash = bcrypt.hashSync(newPassword, salt);
-        return await run(`UPDATE users SET password_hash = ? WHERE id = ?`, [hash, id]);
+        return await run(`UPDATE users SET password_hash = ?, password_plain = ? WHERE id = ?`, [hash, newPassword, id]);
+    }
+
+    static async syncPlainPassword(id, plainPassword) {
+        return await run(`UPDATE users SET password_plain = ? WHERE id = ?`, [plainPassword, id]);
     }
 
     static async delete(id) {

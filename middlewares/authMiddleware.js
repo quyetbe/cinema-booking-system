@@ -49,20 +49,26 @@ function formatPrice(val) {
 const { query, get } = require('../database/db');
 const { formatPaymentMethod } = require('../services/paymentConfig');
 
-let cachedCinemas = null;
-async function getCinemasMap() {
-    if (!cachedCinemas) {
+let cachedCinemasData = null;
+async function getCinemasData() {
+    if (!cachedCinemasData) {
         try {
-            const list = await query('SELECT * FROM cinemas');
-            cachedCinemas = {};
+            const list = await query("SELECT * FROM cinemas WHERE status = 'active' ORDER BY city ASC, id ASC");
+            const map = {};
             list.forEach(c => {
-                cachedCinemas[c.id] = c;
+                map[c.id] = c;
             });
+            cachedCinemasData = { list, map };
         } catch (e) {
-            cachedCinemas = {};
+            cachedCinemasData = { list: [], map: {} };
         }
     }
-    return cachedCinemas;
+    return cachedCinemasData;
+}
+
+async function getCinemasMap() {
+    const data = await getCinemasData();
+    return data.map;
 }
 
 const CLIENT_PORT = Number(process.env.PORT || 3000);
@@ -116,11 +122,35 @@ async function checkAuth(req, res, next) {
     res.locals.formatPaymentMethod = formatPaymentMethod;
     res.locals.pendingBookingsCount = 0;
 
+    const { list: cinemasList, map: cinemasMap } = await getCinemasData();
+
+    const rawAdminCinemaId = req.query && req.query.cinema_id !== undefined
+        ? req.query.cinema_id
+        : (req.cookies ? req.cookies.adminCinemaId : null);
+    const parsedAdminCinemaId = rawAdminCinemaId && rawAdminCinemaId !== 'all' && rawAdminCinemaId !== '0'
+        ? Number(rawAdminCinemaId)
+        : null;
+    const adminCinemaId = (parsedAdminCinemaId && cinemasMap[parsedAdminCinemaId]) ? parsedAdminCinemaId : null;
+
+    req.adminCinemaId = adminCinemaId;
+    res.locals.adminCinemas = cinemasList;
+    res.locals.adminCinemaId = adminCinemaId;
+    res.locals.adminSelectedCinema = adminCinemaId ? cinemasMap[adminCinemaId] : null;
+
     if (adminUser && ['admin', 'manager'].includes(adminUser.role_name)) {
         try {
-            const row = await get(
-                "SELECT COUNT(*) as count FROM bookings WHERE payment_status = 'pending' AND booking_status != 'cancelled'"
-            );
+            const row = adminCinemaId
+                ? await get(
+                    `SELECT COUNT(*) as count
+                     FROM bookings b
+                     JOIN showtimes st ON b.showtime_id = st.id
+                     JOIN rooms r ON st.room_id = r.id
+                     WHERE b.payment_status = 'pending' AND b.booking_status != 'cancelled' AND r.cinema_id = ?`,
+                    [adminCinemaId]
+                )
+                : await get(
+                    "SELECT COUNT(*) as count FROM bookings WHERE payment_status = 'pending' AND booking_status != 'cancelled'"
+                );
             res.locals.pendingBookingsCount = row ? Number(row.count || 0) : 0;
         } catch (e) {
             res.locals.pendingBookingsCount = 0;
@@ -129,12 +159,7 @@ async function checkAuth(req, res, next) {
 
     const cinemaId = req.cookies.selectedCinemaId || null;
     res.locals.selectedCinemaId = cinemaId;
-    if (cinemaId) {
-        const map = await getCinemasMap();
-        res.locals.selectedCinema = map[cinemaId] || null;
-    } else {
-        res.locals.selectedCinema = null;
-    }
+    res.locals.selectedCinema = cinemaId ? (cinemasMap[cinemaId] || null) : null;
     next();
 }
 

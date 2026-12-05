@@ -21,8 +21,30 @@
             </div>
 
             <div class="col-12">
-                <label class="form-label text-dark small fw-bold">Địa chỉ rạp chiếu</label>
-                <input type="text" name="address" class="form-control" value="<%= settings.address || '' %>">
+                <label class="form-label text-dark small fw-bold" for="cinemaAddressSelect">Địa chỉ rạp chiếu</label>
+                <%
+                    const currentAddress = settings.address || '';
+                    const cinemaList = Array.isArray(cinemas) ? cinemas : [];
+                    const hasMatchingAddress = cinemaList.some(c => c.address === currentAddress);
+                    const cities = [...new Set(cinemaList.map(c => c.city))];
+                %>
+                <select name="address" id="cinemaAddressSelect" class="form-select">
+                    <option value="">-- Chọn địa chỉ cơ sở rạp --</option>
+                    <% if (currentAddress && !hasMatchingAddress) { %>
+                        <optgroup label="Địa chỉ hiện tại">
+                            <option value="<%= currentAddress %>" selected><%= currentAddress %></option>
+                        </optgroup>
+                    <% } %>
+                    <% cities.forEach(city => { %>
+                        <optgroup label="<%= city %>">
+                            <% cinemaList.filter(c => c.city === city).forEach(c => { %>
+                                <option value="<%= c.address %>" <%= currentAddress === c.address ? 'selected' : '' %>>
+                                    <%= c.name %> — <%= c.address %>
+                                </option>
+                            <% }) %>
+                        </optgroup>
+                    <% }) %>
+                </select>
             </div>
 
             <div class="col-md-4">
