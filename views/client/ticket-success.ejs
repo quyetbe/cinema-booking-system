@@ -61,12 +61,22 @@
                 <div class="alert alert-warning border-warning rounded-4 shadow-sm d-flex align-items-start gap-3 mb-0">
                     <i class="fa-solid fa-circle-info fs-4 text-warning-emphasis mt-1"></i>
                     <div class="small">
-                        <div class="fw-bold text-dark fs-6 mb-1">Đơn hàng đang chờ Admin xác nhận đã nhận tiền</div>
+                        <div class="fw-bold text-dark fs-6 mb-1">
+                            <%= booking.payment_method === 'vnpay' ? 'Đơn hàng đang chờ hoàn tất thanh toán qua cổng VNPAY' : 'Đơn hàng đang chờ Admin xác nhận đã nhận tiền' %>
+                        </div>
                         <div>Phương thức đã chọn: <strong><%= formatPaymentMethod(booking.payment_method) %></strong> — Số tiền: <strong class="text-danger"><%= Number(booking.total_amount).toLocaleString('vi-VN') %> đ</strong>.</div>
                         <% if (booking.payment_note) { %>
                             <div>Ghi chú thanh toán: <code><%= booking.payment_note %></code></div>
                         <% } %>
-                        <div class="mt-1 text-secondary">Bạn cứ giữ nguyên trang này — ngay khi Admin ấn <strong>"Đã nhận tiền"</strong>, màn hình sẽ tự động chuyển sang <strong>Đã thanh toán</strong> và mở khóa mã QR vé.</div>
+                        <% if (booking.payment_method === 'vnpay') { %>
+                            <div class="mt-2">
+                                <a href="/booking/vnpay-retry/<%= booking.booking_code %>" class="btn btn-primary btn-sm rounded-pill px-3 fw-bold">
+                                    <i class="fa-solid fa-arrow-up-right-from-square me-1"></i> Tiếp tục thanh toán qua VNPAY
+                                </a>
+                            </div>
+                        <% } else { %>
+                            <div class="mt-1 text-secondary">Bạn cứ giữ nguyên trang này — ngay khi Admin ấn <strong>"Đã nhận tiền"</strong>, màn hình sẽ tự động chuyển sang <strong>Đã thanh toán</strong> và mở khóa mã QR vé.</div>
+                        <% } %>
                     </div>
                 </div>
             </div>
@@ -217,6 +227,15 @@
                 <% } %>
 
                 <div class="d-flex justify-content-center flex-wrap gap-3 d-print-none mt-3">
+                    <% if (isCancelled) { %>
+                        <a href="/booking/seats/<%= booking.showtime_id %>" class="btn btn-primary px-4 rounded-pill fw-bold shadow-sm">
+                            <i class="fa-solid fa-rotate-right me-1"></i> Đặt Lại Vé Suất Chiếu Này
+                        </a>
+                    <% } else if (isPending && booking.payment_method === 'vnpay') { %>
+                        <a href="/booking/vnpay-retry/<%= booking.booking_code %>" class="btn btn-primary px-4 rounded-pill fw-bold shadow-sm">
+                            <i class="fa-solid fa-credit-card me-1"></i> Thanh Toán Qua VNPAY Ngay
+                        </a>
+                    <% } %>
                     <% if (typeof currentUser !== 'undefined' && currentUser && (currentUser.role_name === 'staff' || currentUser.role_name === 'manager')) { %>
                         <a href="/staff/pos" class="btn btn-warning px-4 rounded-pill fw-bold shadow-sm">
                             <i class="fa-solid fa-cash-register me-1"></i> Quay Lại Bán Vé POS

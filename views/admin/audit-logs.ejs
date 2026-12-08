@@ -31,7 +31,7 @@
             </span>
         </div>
         <p class="text-muted small mb-0">
-            Đơn <strong>VNPAY / MoMo / ZaloPay</strong> tự động xác nhận. Đơn <strong>VietQR / Thẻ / Tiền mặt</strong> sẽ xuất hiện ngay tại đây — ấn <strong class="text-success">"Đã nhận tiền"</strong> để duyệt tức thì mà không cần tải lại trang.
+            Đơn <strong>VNPAY</strong> tự động xác nhận qua cổng thanh toán. Đơn <strong>MoMo / VietQR / Thẻ / Tiền mặt</strong> sẽ xuất hiện ngay tại đây — ấn <strong class="text-success">"Đã nhận tiền"</strong> để duyệt tức thì mà không cần tải lại trang.
         </p>
     </div>
     <div class="d-flex gap-2">
@@ -145,7 +145,7 @@
                                 </div>
                             </td>
                             <td>
-                                <% const isAutoM = ['vnpay', 'momo', 'zalopay'].includes(b.payment_method); %>
+                                <% const isAutoM = b.payment_method === 'vnpay'; %>
                                 <span class="badge <%= b.booking_type === 'pos' ? 'bg-warning text-dark' : (isAutoM ? 'bg-info-subtle text-primary border border-info-subtle' : 'bg-primary text-white') %>">
                                     <%= _fmtPayment(b.payment_method) %>
                                 </span>
@@ -171,7 +171,7 @@
                                             Duyệt bởi: <strong><%= b.confirmed_by_name %></strong>
                                             <% if (b.confirmed_at) { %> (<%= formatDateTime(b.confirmed_at) %>)<% } %>
                                         </div>
-                                    <% } else if (['vnpay', 'momo', 'zalopay'].includes(b.payment_method)) { %>
+                                    <% } else if (b.payment_method === 'vnpay') { %>
                                         <div class="text-success mt-1" style="font-size: 0.7rem;">
                                             <i class="fa-solid fa-bolt me-1"></i>Xác nhận tự động
                                         </div>
@@ -288,7 +288,7 @@ function updateCountsUI(counts) {
 }
 
 function renderBookingRow(b, isNew = false) {
-    const isAutoM = ['vnpay', 'momo', 'zalopay'].includes(b.payment_method);
+    const isAutoM = b.payment_method === 'vnpay';
     const payBadgeClass = b.booking_type === 'pos'
         ? 'bg-warning text-dark'
         : (isAutoM ? 'bg-info-subtle text-primary border border-info-subtle' : 'bg-primary text-white');

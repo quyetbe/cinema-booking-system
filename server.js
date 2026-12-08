@@ -46,6 +46,7 @@ app.use(helmet({
             childSrc: ["'self'", "https://www.youtube.com", "https://youtube.com", "https://*.youtube.com", "https://www.youtube-nocookie.com", "https://*.youtube-nocookie.com"],
             frameSrc: ["'self'", "https://www.youtube.com", "https://youtube.com", "https://*.youtube.com", "https://www.youtube-nocookie.com", "https://*.youtube-nocookie.com"],
             connectSrc: ["'self'"],
+            formAction: ["'self'", "https://sandbox.vnpayment.vn", "https://pay.vnpay.vn", "https://*.vnpayment.vn"],
             upgradeInsecureRequests: null
         }
     },

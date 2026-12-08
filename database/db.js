@@ -54,6 +54,19 @@ async function ensureIndex(tableName, indexName, indexCols) {
     }
 }
 
+async function dropIndexIfExists(tableName, indexName) {
+    const [rows] = await pool.query(
+        `SELECT INDEX_NAME FROM INFORMATION_SCHEMA.STATISTICS
+         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND INDEX_NAME = ?
+         LIMIT 1`,
+        [tableName, indexName]
+    );
+    if (rows.length > 0) {
+        await pool.query(`ALTER TABLE \`${tableName}\` DROP INDEX \`${indexName}\``);
+        console.log(`✅ Đã tự động gỡ chỉ mục cũ ${indexName} trên ${tableName} để cho phép đặt lại ghế sau khi hủy đơn`);
+    }
+}
+
 async function seedDefaultPaymentSettings() {
     const defaults = [
         ['payment_mbbank_enabled', '1', 'Bật thanh toán chuyển khoản VietQR Ngân hàng'],
@@ -63,12 +76,11 @@ async function seedDefaultPaymentSettings() {
         ['payment_bank_owner', 'NGUYEN MANH QUYET', 'Chủ tài khoản ngân hàng'],
         ['payment_vnpay_enabled', '1', 'Bật cổng thanh toán VNPAY'],
         ['payment_vnpay_tmn', 'CINESTARVN01', 'Mã Terminal VNPAY (TMN Code)'],
+        ['payment_vnpay_hash_secret', '', 'Chuỗi bí mật VNPAY HashSecret (HMAC-SHA512)'],
+        ['payment_vnpay_url', 'https://sandbox.vnpayment.vn/paymentv2/vpcpay.html', 'URL cổng thanh toán VNPAY Sandbox / Production'],
         ['payment_momo_enabled', '1', 'Bật ví điện tử MoMo'],
         ['payment_momo_phone', '033320012005', 'Số điện thoại ví MoMo nhận tiền'],
         ['payment_momo_owner', 'NGUYEN MANH QUYET', 'Tên chủ ví MoMo'],
-        ['payment_zalopay_enabled', '1', 'Bật ví điện tử ZaloPay'],
-        ['payment_zalopay_phone', '033320012005', 'Số điện thoại ví ZaloPay nhận tiền'],
-        ['payment_zalopay_owner', 'NGUYEN MANH QUYET', 'Tên chủ ví ZaloPay'],
         ['payment_card_enabled', '1', 'Bật thanh toán thẻ ATM / Visa / MasterCard'],
         ['payment_cash_enabled', '1', 'Bật thanh toán tiền mặt tại quầy'],
         ['payment_cash_note', 'Vui lòng đến quầy vé trước giờ chiếu ít nhất 15 phút và xuất trình mã đơn để thanh toán tiền mặt và kích hoạt vé.', 'Hướng dẫn thanh toán tiền mặt tại quầy'],
@@ -280,6 +292,8 @@ async function initDatabase() {
         await backfillSeedPlainPasswords();
 
         await seedDefaultPaymentSettings();
+        await ensureIndex('tickets', 'idx_tickets_showtime_seat', 'showtime_id, seat_id');
+        await dropIndexIfExists('tickets', 'uk_showtime_seat');
         await ensureIndex('showtimes', 'idx_showtimes_status_start', 'status, start_time');
         await ensureIndex('showtimes', 'idx_showtimes_start', 'start_time');
         await ensureIndex('bookings', 'idx_bookings_status_pay_created', 'booking_status, payment_status, created_at');

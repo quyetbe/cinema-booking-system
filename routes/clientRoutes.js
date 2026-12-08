@@ -22,6 +22,11 @@ router.get('/booking/combos/:showtimeId', requireLogin, BookingController.select
 router.post('/booking/save-combos/:showtimeId', requireLogin, BookingController.saveCombosAndProceed);
 router.get('/booking/checkout/:showtimeId', requireLogin, BookingController.checkout);
 router.post('/booking/process-payment', requireLogin, BookingController.processPayment);
+router.get('/booking/vnpay-return', BookingController.vnpayReturn);
+router.get('/booking/vnpay-ipn', BookingController.vnpayIpn);
+router.get('/booking/vnpay-retry/:bookingCode', requireLogin, BookingController.vnpayRetry);
+router.get('/booking/vnpay-sandbox-demo', requireLogin, BookingController.vnpaySandboxDemo);
+router.post('/booking/vnpay-sandbox-demo', requireLogin, BookingController.vnpaySandboxSubmit);
 router.get('/booking/success/:bookingCode', BookingController.ticketSuccess);
 router.get('/booking/api/status/:bookingCode', BookingController.apiBookingStatus);
 router.get('/booking/api/stream/:bookingCode', BookingController.apiBookingStream);

@@ -14,12 +14,11 @@ const DEFAULT_SETTINGS = {
     payment_bank_owner: 'NGUYEN MANH QUYET',
     payment_vnpay_enabled: '1',
     payment_vnpay_tmn: 'CINESTARVN01',
+    payment_vnpay_hash_secret: '',
+    payment_vnpay_url: 'https://sandbox.vnpayment.vn/paymentv2/vpcpay.html',
     payment_momo_enabled: '1',
     payment_momo_phone: '033320012005',
     payment_momo_owner: 'NGUYEN MANH QUYET',
-    payment_zalopay_enabled: '1',
-    payment_zalopay_phone: '033320012005',
-    payment_zalopay_owner: 'NGUYEN MANH QUYET',
     payment_card_enabled: '1',
     payment_cash_enabled: '1',
     payment_cash_note: 'Vui lòng đến quầy vé trước giờ chiếu ít nhất 15 phút và xuất trình mã đơn để thanh toán tiền mặt và kích hoạt vé.'
@@ -34,8 +33,8 @@ const PAYMENT_METHOD_LABELS = {
     cash: 'Tiền mặt tại quầy'
 };
 
-// Các cổng thanh toán tự động (xác nhận thanh toán ngay lập tức, không cần Admin duyệt thủ công)
-const AUTO_PAYMENT_METHODS = ['vnpay', 'momo', 'zalopay'];
+// Các cổng thanh toán tự động (xác nhận thanh toán qua cổng trực tuyến, không cần Admin duyệt thủ công)
+const AUTO_PAYMENT_METHODS = ['vnpay'];
 
 function isAutoPaymentMethod(method) {
     return AUTO_PAYMENT_METHODS.includes(String(method || '').toLowerCase());
@@ -65,6 +64,8 @@ async function getMaxLoginAttempts() {
 
 function getEnabledPaymentMethods(settings) {
     const s = { ...DEFAULT_SETTINGS, ...(settings || {}) };
+    const vnpayTmn = String(process.env.VNPAY_TMN_CODE || s.payment_vnpay_tmn || 'CINESTARVN01').trim();
+    const hasVnpaySecret = Boolean(String(process.env.VNPAY_HASH_SECRET || s.payment_vnpay_hash_secret || '').trim());
     const methods = [
         {
             id: 'vnpay',
@@ -72,23 +73,17 @@ function getEnabledPaymentMethods(settings) {
             isAuto: true,
             badge: 'VNPAY',
             title: 'Cổng Thanh Toán VNPAY-QR / ATM Nội Địa',
-            subtitle: `Thanh toán tự động tức thì • Mã điểm: ${s.payment_vnpay_tmn} • 40+ ngân hàng`
+            subtitle: hasVnpaySecret
+                ? `Chuyển hướng VNPAY Sandbox • TMN: ${vnpayTmn} • Xác thực HMAC-SHA512`
+                : `Cổng VNPAY Sandbox (Demo Localhost) • TMN: ${vnpayTmn} • 40+ ngân hàng`
         },
         {
             id: 'momo',
             enabled: s.payment_momo_enabled !== '0',
-            isAuto: true,
+            isAuto: false,
             badge: 'MOMO',
             title: 'Ví Điện Tử MoMo',
-            subtitle: `Thanh toán tự động tức thì • SĐT: ${s.payment_momo_phone} • ${s.payment_momo_owner}`
-        },
-        {
-            id: 'zalopay',
-            enabled: s.payment_zalopay_enabled !== '0',
-            isAuto: true,
-            badge: 'ZALOPAY',
-            title: 'Ví Điện Tử ZaloPay',
-            subtitle: `Thanh toán tự động tức thì • SĐT: ${s.payment_zalopay_phone} • ${s.payment_zalopay_owner}`
+            subtitle: `SĐT: ${s.payment_momo_phone} • ${s.payment_momo_owner} • Admin xác nhận`
         },
         {
             id: 'mbbank_qr',

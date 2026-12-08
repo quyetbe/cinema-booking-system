@@ -101,7 +101,10 @@ class Booking {
         try {
             await conn.beginTransaction();
 
-            // Khóa kiểm tra tránh đặt trùng ghế đồng thời (Double-Booking Race Condition)
+            // Khóa dòng suất chiếu để tuần tự hóa kiểm tra tránh trùng ghế đồng thời (Double-Booking Race Condition)
+            await conn.query('SELECT id FROM showtimes WHERE id = ? FOR UPDATE', [showtimeId]);
+
+            // Khóa kiểm tra tránh đặt trùng ghế đồng thời (cho phép đặt lại ghế nếu đơn cũ đã cancelled)
             const [existingBooked] = await conn.query(`
                 SELECT t.seat_id
                 FROM tickets t
@@ -417,6 +420,83 @@ class Booking {
             success: true,
             booking: updated,
             message: 'Đã hủy đơn hàng và giải phóng ghế ngồi!'
+        };
+    }
+
+    static async confirmGatewayPayment(bookingId, paymentNote = null) {
+        const res = await run(`
+            UPDATE bookings
+            SET payment_status = 'paid',
+                booking_status = 'confirmed',
+                payment_note = COALESCE(?, payment_note),
+                confirmed_by = NULL,
+                confirmed_at = NOW()
+            WHERE id = ?
+              AND payment_status = 'pending'
+              AND booking_status != 'cancelled'
+        `, [paymentNote, bookingId]);
+
+        const updated = await this.findById(bookingId);
+        if (!updated) {
+            return { success: false, message: 'Không tìm thấy đơn hàng!' };
+        }
+
+        if (res.affectedRows > 0) {
+            emitBookingEvent('confirmed', {
+                bookingId: updated.id,
+                bookingCode: updated.booking_code,
+                userId: updated.user_id,
+                payment_status: updated.payment_status,
+                booking_status: updated.booking_status,
+                payment_note: updated.payment_note,
+                confirmed_at: updated.confirmed_at,
+                confirmed_by_name: null
+            });
+            return { success: true, alreadyConfirmed: false, booking: updated };
+        }
+
+        return {
+            success: updated.payment_status === 'paid' && updated.booking_status !== 'cancelled',
+            alreadyConfirmed: true,
+            booking: updated
+        };
+    }
+
+    static async failGatewayPayment(bookingId, reason = 'Giao dịch thanh toán qua cổng VNPAY không thành công') {
+        const res = await run(`
+            UPDATE bookings
+            SET payment_status = 'failed',
+                booking_status = 'cancelled',
+                payment_note = ?
+            WHERE id = ?
+              AND payment_status = 'pending'
+              AND booking_status != 'cancelled'
+        `, [String(reason).slice(0, 255), bookingId]);
+
+        if (res.affectedRows > 0) {
+            await run(`
+                UPDATE tickets
+                SET status = 'cancelled'
+                WHERE booking_id = ? AND status = 'unused'
+            `, [bookingId]);
+        }
+
+        const updated = await this.findById(bookingId);
+        if (updated && res.affectedRows > 0) {
+            emitBookingEvent('cancelled', {
+                bookingId: updated.id,
+                bookingCode: updated.booking_code,
+                userId: updated.user_id,
+                payment_status: updated.payment_status,
+                booking_status: updated.booking_status,
+                payment_note: updated.payment_note
+            });
+        }
+
+        return {
+            success: true,
+            updated: res.affectedRows > 0,
+            booking: updated
         };
     }
 

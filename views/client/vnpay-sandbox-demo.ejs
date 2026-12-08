@@ -1,0 +1,86 @@
+<%- include('../layouts/header') %>
+
+<div class="container py-5">
+    <div class="row justify-content-center">
+        <div class="col-lg-7 col-md-9">
+            <div class="card border-0 shadow-lg rounded-4 overflow-hidden">
+                <div class="p-4 text-white d-flex flex-wrap justify-content-between align-items-center gap-2" style="background: linear-gradient(135deg, #005baa 0%, #0284c7 100%);">
+                    <div>
+                        <div class="small text-white-50 fw-semibold">CỔNG THANH TOÁN VNPAY SANDBOX (LOCALHOST DEMO)</div>
+                        <h4 class="fw-bold mb-0 mt-1">
+                            <i class="fa-solid fa-shield-halved me-2"></i>Xác Thực Giao Dịch VNPAY v2.1.0
+                        </h4>
+                    </div>
+                    <span class="badge bg-white text-primary px-3 py-2 fw-bold">TMN: <%= tmnCode %></span>
+                </div>
+
+                <div class="p-4 bg-white">
+                    <div class="alert alert-info border-info-subtle rounded-3 small mb-4">
+                        <i class="fa-solid fa-circle-info me-1"></i>
+                        Hiện chưa cấu hình <code>VNPAY_HASH_SECRET</code> thật từ VNPAY Sandbox, nên hệ thống đang hiển thị cổng mô phỏng cục bộ trên <strong>localhost</strong>. Giao dịch vẫn được ký <strong>HMAC-SHA512</strong> và gửi về đúng endpoint <code>/booking/vnpay-return</code> để xác thực.
+                    </div>
+
+                    <div class="bg-light border rounded-4 p-3 mb-4">
+                        <div class="d-flex justify-content-between py-1 border-bottom small">
+                            <span class="text-muted">Mã đơn hàng (vnp_TxnRef):</span>
+                            <strong class="font-monospace text-dark"><%= booking.booking_code %></strong>
+                        </div>
+                        <div class="d-flex justify-content-between py-1 border-bottom small">
+                            <span class="text-muted">Phim &amp; Suất chiếu:</span>
+                            <strong class="text-dark text-end"><%= booking.movie_title %> • <%= booking.room_name %></strong>
+                        </div>
+                        <div class="d-flex justify-content-between py-1 border-bottom small">
+                            <span class="text-muted">Return URL:</span>
+                            <code class="small"><%= returnUrl %></code>
+                        </div>
+                        <div class="d-flex justify-content-between align-items-center pt-2">
+                            <span class="text-muted fw-semibold">Số tiền thanh toán:</span>
+                            <span class="fs-4 fw-extrabold text-danger"><%= Number(booking.total_amount).toLocaleString('vi-VN') %> đ</span>
+                        </div>
+                    </div>
+
+                    <form action="/booking/vnpay-sandbox-demo" method="POST">
+                        <input type="hidden" name="booking_code" value="<%= booking.booking_code %>">
+
+                        <div class="mb-3">
+                            <label class="form-label small fw-bold text-dark">Ngân hàng / Phương thức thanh toán (vnp_BankCode)</label>
+                            <select name="bank_code" class="form-select">
+                                <option value="NCB" <%= selectedBank === 'NCB' ? 'selected' : '' %>>NCB - Ngân hàng TMCP Quốc Dân (Thẻ test Sandbox)</option>
+                                <option value="VNPAYQR" <%= selectedBank === 'VNPAYQR' ? 'selected' : '' %>>VNPAYQR - Quét mã VNPAY-QR</option>
+                                <option value="VNBANK" <%= selectedBank === 'VNBANK' ? 'selected' : '' %>>VNBANK - Thẻ ATM / Tài khoản nội địa</option>
+                                <option value="INTCARD" <%= selectedBank === 'INTCARD' ? 'selected' : '' %>>INTCARD - Thẻ Quốc tế (Visa / MasterCard)</option>
+                            </select>
+                        </div>
+
+                        <div class="p-3 rounded-3 border bg-light small mb-4">
+                            <div class="fw-bold text-dark mb-1">Thông tin thẻ test chuẩn VNPAY Sandbox:</div>
+                            <div class="text-secondary">
+                                Ngân hàng: <strong>NCB</strong> • Số thẻ: <code>9704198526191432198</code> • Chủ thẻ: <code>NGUYEN VAN A</code> • Ngày PH: <code>07/15</code> • OTP: <code>123456</code>
+                            </div>
+                        </div>
+
+                        <div class="d-grid gap-2">
+                            <button type="submit" name="action" value="success" class="btn btn-primary btn-lg rounded-pill fw-bold shadow-sm">
+                                <i class="fa-solid fa-circle-check me-2"></i> Xác Nhận Thanh Toán Thành Công (Mã 00)
+                            </button>
+                            <div class="row g-2">
+                                <div class="col-6">
+                                    <button type="submit" name="action" value="fail" class="btn btn-outline-warning text-dark w-100 rounded-pill fw-semibold">
+                                        <i class="fa-solid fa-triangle-exclamation me-1"></i> Giả Lập Lỗi Số Dư (Mã 51)
+                                    </button>
+                                </div>
+                                <div class="col-6">
+                                    <button type="submit" name="action" value="cancel" class="btn btn-outline-danger w-100 rounded-pill fw-semibold">
+                                        <i class="fa-solid fa-xmark me-1"></i> Hủy Giao Dịch (Mã 24)
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    </form>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<%- include('../layouts/footer') %>

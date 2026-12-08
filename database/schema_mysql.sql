@@ -158,8 +158,7 @@ CREATE TABLE IF NOT EXISTS tickets (
     FOREIGN KEY (booking_id) REFERENCES bookings(id) ON DELETE CASCADE,
     FOREIGN KEY (showtime_id) REFERENCES showtimes(id) ON DELETE RESTRICT,
     FOREIGN KEY (seat_id) REFERENCES seats(id) ON DELETE RESTRICT,
-    FOREIGN KEY (checked_in_by) REFERENCES users(id) ON DELETE SET NULL,
-    UNIQUE KEY uk_showtime_seat (showtime_id, seat_id)
+    FOREIGN KEY (checked_in_by) REFERENCES users(id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- 10. BẢNG CHI TIẾT COMBO BẮP NƯỚC THEO ĐƠN (BOOKING_COMBOS)

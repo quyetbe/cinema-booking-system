@@ -75,8 +75,8 @@
                     <i class="fa-solid fa-credit-card text-danger me-2"></i>Cấu Hình Các Phương Thức Thanh Toán
                 </h4>
                 <p class="text-muted small mb-0">
-                    <strong>VNPAY, MoMo, ZaloPay</strong> tự động xác nhận <strong>Đã thanh toán</strong> ngay lập tức.
-                    <strong>VietQR Ngân hàng, Thẻ, Tiền mặt</strong> ở trạng thái chờ cho đến khi Admin ấn <strong>"Đã nhận tiền"</strong> tại mục <a href="/admin/approvals" class="text-danger fw-bold text-decoration-none">Duyệt Đơn Thanh Toán</a>.
+                    <strong>VNPAY</strong> tự động xác nhận <strong>Đã thanh toán</strong> qua cổng trực tuyến.
+                    <strong>Ví MoMo, VietQR Ngân hàng, Thẻ, Tiền mặt</strong> ở trạng thái chờ cho đến khi Admin ấn <strong>"Đã nhận tiền"</strong> tại mục <a href="/admin/approvals" class="text-danger fw-bold text-decoration-none">Duyệt Đơn Thanh Toán</a>.
                 </p>
             </div>
         </div>
@@ -132,23 +132,38 @@
                         </div>
                     </div>
                     <div class="row g-2">
+                        <div class="col-md-5">
+                            <label class="form-label small mb-1">Mã Website (vnp_TmnCode)</label>
+                            <input type="text" name="payment_vnpay_tmn" class="form-control form-control-sm font-monospace" value="<%= settings.payment_vnpay_tmn || 'CINESTARVN01' %>" placeholder="VD: 2QXUI4J4">
+                        </div>
+                        <div class="col-md-7">
+                            <label class="form-label small mb-1">Chuỗi bí mật (vnp_HashSecret)</label>
+                            <div class="input-group input-group-sm">
+                                <input type="password" id="vnpHashSecretInput" name="payment_vnpay_hash_secret" class="form-control form-control-sm font-monospace" value="<%= settings.payment_vnpay_hash_secret || '' %>" placeholder="Để trống nếu chạy Sandbox Demo localhost">
+                                <button type="button" class="btn btn-outline-secondary" onclick="const i=document.getElementById('vnpHashSecretInput'); i.type = i.type==='password'?'text':'password';">
+                                    <i class="fa-regular fa-eye"></i>
+                                </button>
+                            </div>
+                        </div>
                         <div class="col-12">
-                            <label class="form-label small mb-1">Mã điểm chấp nhận (Terminal / TMN Code)</label>
-                            <input type="text" name="payment_vnpay_tmn" class="form-control form-control-sm font-monospace" value="<%= settings.payment_vnpay_tmn || 'CINESTARVN01' %>">
-                            <div class="form-text small">Thanh toán tự động: đơn hàng chuyển ngay sang trạng thái <strong>Đã thanh toán</strong> và cấp mã QR vào rạp.</div>
+                            <label class="form-label small mb-1">Endpoint VNPAY Gateway (vnp_Url)</label>
+                            <input type="url" name="payment_vnpay_url" class="form-control form-control-sm font-monospace" value="<%= settings.payment_vnpay_url || 'https://sandbox.vnpayment.vn/paymentv2/vpcpay.html' %>">
+                            <div class="form-text small">
+                                Nhập <code>vnp_TmnCode</code> &amp; <code>vnp_HashSecret</code> từ <a href="https://sandbox.vnpayment.vn/devreg/" target="_blank" rel="noopener">VNPAY Sandbox</a> (hoặc trong <code>.env</code>) để chuyển hướng thật. Nếu để trống HashSecret, hệ thống tự bật cổng mô phỏng Sandbox trên localhost.
+                            </div>
                         </div>
                     </div>
                 </div>
             </div>
 
-            <!-- 3. Ví MoMo (Tự động) -->
+            <!-- 3. Ví MoMo (Admin duyệt) -->
             <div class="col-lg-6">
                 <div class="payment-config-card p-3 h-100" style="border-top: 4px solid #a50064 !important;">
                     <div class="d-flex justify-content-between align-items-center mb-3 pb-2 border-bottom">
                         <div class="d-flex align-items-center flex-wrap gap-2">
                             <span class="badge text-white px-2 py-1 fw-bold" style="background-color: #a50064;">MOMO</span>
                             <strong class="text-dark">Ví Điện Tử MoMo</strong>
-                            <span class="badge bg-success-subtle text-success border border-success-subtle" style="font-size: 0.7rem;"><i class="fa-solid fa-bolt me-1"></i>Tự động</span>
+                            <span class="badge bg-warning-subtle text-warning-emphasis border border-warning" style="font-size: 0.7rem;">Admin duyệt</span>
                         </div>
                         <div class="form-check form-switch m-0">
                             <input class="form-check-input" type="checkbox" role="switch" id="swMomo" name="payment_momo_enabled" value="1" <%= settings.payment_momo_enabled !== '0' ? 'checked' : '' %>>
@@ -168,34 +183,7 @@
                 </div>
             </div>
 
-            <!-- 4. Ví ZaloPay (Tự động) -->
-            <div class="col-lg-6">
-                <div class="payment-config-card p-3 h-100" style="border-top: 4px solid #0068ff !important;">
-                    <div class="d-flex justify-content-between align-items-center mb-3 pb-2 border-bottom">
-                        <div class="d-flex align-items-center flex-wrap gap-2">
-                            <span class="badge text-white px-2 py-1 fw-bold" style="background-color: #0068ff;">ZALOPAY</span>
-                            <strong class="text-dark">Ví Điện Tử ZaloPay</strong>
-                            <span class="badge bg-success-subtle text-success border border-success-subtle" style="font-size: 0.7rem;"><i class="fa-solid fa-bolt me-1"></i>Tự động</span>
-                        </div>
-                        <div class="form-check form-switch m-0">
-                            <input class="form-check-input" type="checkbox" role="switch" id="swZalopay" name="payment_zalopay_enabled" value="1" <%= settings.payment_zalopay_enabled !== '0' ? 'checked' : '' %>>
-                            <label class="form-check-label text-dark small fw-semibold" for="swZalopay">Kích hoạt</label>
-                        </div>
-                    </div>
-                    <div class="row g-2">
-                        <div class="col-md-6">
-                            <label class="form-label small mb-1">Số điện thoại ví ZaloPay</label>
-                            <input type="text" name="payment_zalopay_phone" class="form-control form-control-sm font-monospace" value="<%= settings.payment_zalopay_phone || '033320012005' %>">
-                        </div>
-                        <div class="col-md-6">
-                            <label class="form-label small mb-1">Tên chủ ví ZaloPay</label>
-                            <input type="text" name="payment_zalopay_owner" class="form-control form-control-sm text-uppercase" value="<%= settings.payment_zalopay_owner || 'NGUYEN MANH QUYET' %>">
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            <!-- 5. Thẻ Quốc tế / ATM -->
+            <!-- 4. Thẻ Quốc tế / ATM -->
             <div class="col-lg-6">
                 <div class="payment-config-card p-3 h-100" style="border-top: 4px solid #d97706 !important;">
                     <div class="d-flex justify-content-between align-items-center mb-2 pb-2 border-bottom">

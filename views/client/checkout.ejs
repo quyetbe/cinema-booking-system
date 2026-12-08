@@ -9,33 +9,26 @@
         payment_vnpay_tmn: 'CINESTARVN01',
         payment_momo_phone: '033320012005',
         payment_momo_owner: 'NGUYEN MANH QUYET',
-        payment_zalopay_phone: '033320012005',
-        payment_zalopay_owner: 'NGUYEN MANH QUYET',
         payment_cash_note: 'Vui lòng đến quầy vé trước giờ chiếu ít nhất 15 phút để thanh toán tiền mặt và kích hoạt vé.'
     };
     const _paymentMethods = (Array.isArray(locals.paymentMethods) && locals.paymentMethods.length > 0) ? locals.paymentMethods : [
         { id: 'mbbank_qr', title: 'Chuyển Khoản Mã QR Ngân Hàng (VietQR 24/7)', subtitle: 'STK: ' + _paymentSettings.payment_bank_account + ' • ' + _paymentSettings.payment_bank_owner },
         { id: 'vnpay', title: 'Cổng Thanh Toán VNPAY-QR / ATM Nội Địa', subtitle: 'Hỗ trợ 40+ ngân hàng nội địa' },
         { id: 'momo', title: 'Ví Điện Tử MoMo', subtitle: 'SĐT: ' + _paymentSettings.payment_momo_phone },
-        { id: 'zalopay', title: 'Ví Điện Tử ZaloPay', subtitle: 'SĐT: ' + _paymentSettings.payment_zalopay_phone },
         { id: 'card', title: 'Thẻ Quốc Tế / ATM (Visa, MasterCard, JCB)', subtitle: 'Xác thực 3D-Secure' },
         { id: 'cash', title: 'Thanh Toán Tiền Mặt Tại Quầy Vé', subtitle: 'Giữ ghế trực tuyến và thanh toán tại rạp' }
     ];
     const _transferMemo = locals.transferMemo || ('DATVE ' + showtime.id + (currentUser && currentUser.phone ? ' ' + currentUser.phone : ''));
-    const _paymentQrs = locals.paymentQrs || { vnpay: '', momo: '', zalopay: '' };
+    const _paymentQrs = locals.paymentQrs || { vnpay: '', momo: '' };
+    const _vnpayInfo = locals.vnpayInfo || { tmnCode: _paymentSettings.payment_vnpay_tmn || 'CINESTARVN01', hasRealCredentials: false, vnpUrl: 'https://sandbox.vnpayment.vn/paymentv2/vpcpay.html' };
     locals.paymentSettings = _paymentSettings;
     locals.paymentMethods = _paymentMethods;
     locals.transferMemo = _transferMemo;
     locals.paymentQrs = _paymentQrs;
+    locals.vnpayInfo = _vnpayInfo;
 %>
 
 <div class="container py-4 mb-5">
-    <% if (typeof error !== 'undefined' && error) { %>
-        <div class="alert alert-danger rounded-4 shadow-sm mb-3">
-            <i class="fa-solid fa-triangle-exclamation me-2"></i> <%= error %>
-        </div>
-    <% } %>
-
     <!-- Countdown Timer Banner (Khóa Giữ Ghế Tạm Thời) -->
     <div class="alert alert-danger d-flex flex-column flex-sm-row align-items-sm-center justify-content-between gap-3 p-3 rounded-4 mb-4 shadow-sm border-danger-subtle">
         <div class="d-flex align-items-center gap-3">
@@ -92,7 +85,7 @@
 
                     <div class="d-flex flex-column gap-3">
                         <% paymentMethods.forEach((pm, idx) => { %>
-                            <% const isAutoMethod = ['vnpay', 'momo', 'zalopay'].includes(pm.id); %>
+                            <% const isAutoMethod = pm.id === 'vnpay'; %>
                             <!-- Radio Card -->
                             <label class="payment-option-card <%= idx === 0 ? 'border-primary' : '' %>" data-method-card="<%= pm.id %>" data-is-auto="<%= isAutoMethod ? '1' : '0' %>" style="<%= idx === 0 ? 'background-color: #f8faff; border-width: 2px;' : '' %>">
                                 <input class="form-check-input" type="radio" name="payment_method" value="<%= pm.id %>" <%= idx === 0 ? 'checked' : '' %> onchange="togglePaymentDetails()">
@@ -106,8 +99,6 @@
                                             <span class="badge bg-primary px-2 py-1 fw-bold">VNPAY</span>
                                         <% } else if (pm.id === 'momo') { %>
                                             <span class="badge text-white px-2 py-1 fw-bold" style="background-color: #a50064;">MOMO</span>
-                                        <% } else if (pm.id === 'zalopay') { %>
-                                            <span class="badge text-white px-2 py-1 fw-bold" style="background-color: #0068ff;">ZALOPAY</span>
                                         <% } else if (pm.id === 'card') { %>
                                             <span class="badge bg-warning text-dark px-2 py-1 fw-bold">VISA / ATM</span>
                                         <% } else { %>
@@ -197,35 +188,37 @@
                                     <div class="row align-items-center g-4">
                                         <div class="col-md-5 text-center">
                                             <div class="bg-white p-2 rounded-3 border d-inline-block shadow-sm">
-                                                <img src="<%= paymentQrs.vnpay %>" alt="VNPAY QR" class="img-fluid rounded" style="max-width: 200px;">
+                                                <img src="<%= paymentQrs.vnpay %>" alt="VNPAY QR" class="img-fluid rounded" style="max-width: 190px;">
                                             </div>
                                             <div class="small text-primary fw-semibold mt-2">
-                                                <i class="fa-solid fa-qrcode me-1"></i> Quét mã VNPAY-QR trên Mobile Banking
+                                                <i class="fa-solid fa-shield-halved me-1"></i> API VNPAY Sandbox v2.1.0 (HMAC-SHA512)
                                             </div>
                                         </div>
                                         <div class="col-md-7">
-                                            <h6 class="fw-bold text-primary mb-3 border-bottom pb-2">
-                                                <i class="fa-solid fa-building-columns me-1"></i> Cổng Thanh Toán VNPAY
-                                            </h6>
+                                            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3 border-bottom pb-2">
+                                                <h6 class="fw-bold text-primary mb-0">
+                                                    <i class="fa-solid fa-building-columns me-1"></i> Cổng Thanh Toán VNPAY
+                                                </h6>
+                                                <% if (vnpayInfo.hasRealCredentials) { %>
+                                                    <span class="badge bg-success-subtle text-success border border-success-subtle">Sandbox Live</span>
+                                                <% } else { %>
+                                                    <span class="badge bg-info-subtle text-primary border border-info-subtle">Localhost Demo</span>
+                                                <% } %>
+                                            </div>
                                             <div class="mb-3">
-                                                <label class="form-label small fw-bold text-dark">Chọn ngân hàng thanh toán <span class="text-danger">*</span></label>
+                                                <label class="form-label small fw-bold text-dark">Kênh thanh toán trên VNPAY</label>
                                                 <select name="vnpay_bank" id="vnpayBankSelect" class="form-select form-select-sm">
-                                                    <option value="VNPAY-QR (Ứng dụng Mobile Banking)">VNPAY-QR (Quét mã trên ứng dụng Ngân hàng)</option>
-                                                    <option value="Vietcombank (VCB)">Ngân hàng Vietcombank (VCB)</option>
-                                                    <option value="VietinBank (CTG)">Ngân hàng VietinBank (CTG)</option>
-                                                    <option value="BIDV">Ngân hàng BIDV</option>
-                                                    <option value="Techcombank (TCB)">Ngân hàng Techcombank (TCB)</option>
-                                                    <option value="MBBank (MB)">Ngân hàng Quân đội (MBBank)</option>
-                                                    <option value="ACB">Ngân hàng Á Châu (ACB)</option>
-                                                    <option value="VPBank">Ngân hàng VPBank</option>
-                                                    <option value="Agribank">Ngân hàng Agribank</option>
-                                                    <option value="TPBank">Ngân hàng TPBank</option>
+                                                    <option value="">Chọn trực tiếp trên cổng VNPAY (QR / ATM / Thẻ quốc tế)</option>
+                                                    <option value="NCB">Ngân hàng NCB (Thẻ test chuẩn VNPAY Sandbox)</option>
+                                                    <option value="VNPAYQR">Ứng dụng thanh toán quét mã VNPAY-QR</option>
+                                                    <option value="VNBANK">Thẻ ATM / Tài khoản ngân hàng nội địa</option>
+                                                    <option value="INTCARD">Thẻ thanh toán quốc tế (Visa, MasterCard, JCB)</option>
                                                 </select>
                                             </div>
                                             <div class="p-2 mb-2 rounded bg-light border small">
                                                 <div class="d-flex justify-content-between">
                                                     <span class="text-muted">Mã điểm chấp nhận (TMN):</span>
-                                                    <strong class="font-monospace text-dark"><%= paymentSettings.payment_vnpay_tmn %></strong>
+                                                    <strong class="font-monospace text-dark"><%= vnpayInfo.tmnCode %></strong>
                                                 </div>
                                                 <div class="d-flex justify-content-between mt-1">
                                                     <span class="text-muted">Số tiền giao dịch:</span>
@@ -236,8 +229,12 @@
                                                     <strong class="font-monospace text-dark"><%= transferMemo %></strong>
                                                 </div>
                                             </div>
+                                            <div class="alert alert-info py-2 px-3 small mb-2 rounded-3">
+                                                <div class="fw-bold mb-1"><i class="fa-solid fa-credit-card me-1"></i> Thẻ test VNPAY Sandbox (Ngân hàng NCB):</div>
+                                                <div>Số thẻ: <code>9704198526191432198</code> • Tên: <code>NGUYEN VAN A</code> • Ngày PH: <code>07/15</code> • OTP: <code>123456</code></div>
+                                            </div>
                                             <div class="alert alert-success py-2 px-3 small mb-0 rounded-3">
-                                                <i class="fa-solid fa-bolt me-1"></i> <strong>Thanh toán tự động:</strong> Bấm <strong>"THANH TOÁN TỰ ĐỘNG NGAY"</strong> để hệ thống xác nhận tức thì và cấp mã vé QR vào rạp ngay!
+                                                <i class="fa-solid fa-arrow-up-right-from-square me-1"></i> Hệ thống sẽ chuyển hướng sang cổng <strong>VNPAY</strong> để bạn xác thực và tự động quay về cấp mã QR vé ngay khi hoàn tất!
                                             </div>
                                         </div>
                                     </div>
@@ -283,64 +280,19 @@
                                                     <strong class="font-monospace text-dark"><%= transferMemo %></strong>
                                                 </div>
                                             </div>
-                                            <div class="mb-0">
+                                            <div class="mb-2">
                                                 <label class="form-label small fw-bold text-dark mb-1">Mã giao dịch MoMo (không bắt buộc)</label>
                                                 <input type="text" name="wallet_ref" class="form-control form-control-sm momo-ref-input" placeholder="Nhập mã GD MoMo nếu đã chuyển để Admin duyệt nhanh">
                                             </div>
-                                        </div>
-                                    </div>
-                                </div>
-                            <% } %>
-
-                            <!-- Chi tiết 4: Ví ZaloPay -->
-                            <% if (pm.id === 'zalopay') { %>
-                                <div id="panel_zalopay" class="payment-detail-panel p-3 p-md-4 rounded-4 border shadow-sm" style="display: none; background-color: #f0f7ff; border-color: #b6d4fe !important;">
-                                    <div class="row align-items-center g-4">
-                                        <div class="col-md-5 text-center">
-                                            <div class="bg-white p-2 rounded-3 border d-inline-block shadow-sm">
-                                                <img src="<%= paymentQrs.zalopay %>" alt="ZaloPay QR" class="img-fluid rounded" style="max-width: 200px;">
-                                            </div>
-                                            <div class="small fw-semibold mt-2" style="color: #0068ff;">
-                                                <i class="fa-solid fa-mobile-screen me-1"></i> Mở ứng dụng ZaloPay để quét mã
-                                            </div>
-                                        </div>
-                                        <div class="col-md-7">
-                                            <h6 class="fw-bold mb-3 border-bottom pb-2" style="color: #0068ff;">
-                                                <i class="fa-solid fa-wallet me-1"></i> Thanh Toán Qua Ví ZaloPay
-                                            </h6>
-                                            <div class="p-2 mb-2 rounded bg-white border">
-                                                <div class="text-muted small">Số điện thoại nhận ZaloPay:</div>
-                                                <div class="d-flex align-items-center justify-content-between gap-2 mt-1">
-                                                    <span class="fs-5 fw-extrabold font-monospace" style="color: #0068ff;"><%= paymentSettings.payment_zalopay_phone %></span>
-                                                    <button type="button" class="btn btn-outline-primary btn-sm py-1 px-3 fw-bold" onclick="copyToClipboard('<%= paymentSettings.payment_zalopay_phone %>', this)">
-                                                        <i class="fa-regular fa-copy me-1"></i> Sao chép
-                                                    </button>
-                                                </div>
-                                            </div>
-                                            <div class="p-2 mb-2 rounded bg-white border small">
-                                                <div class="d-flex justify-content-between">
-                                                    <span class="text-muted">Chủ ví:</span>
-                                                    <strong class="text-dark"><%= paymentSettings.payment_zalopay_owner %></strong>
-                                                </div>
-                                                <div class="d-flex justify-content-between mt-1">
-                                                    <span class="text-muted">Số tiền:</span>
-                                                    <strong class="text-danger"><%= grandTotal.toLocaleString('vi-VN') %> đ</strong>
-                                                </div>
-                                                <div class="d-flex justify-content-between mt-1">
-                                                    <span class="text-muted">Nội dung:</span>
-                                                    <strong class="font-monospace text-dark"><%= transferMemo %></strong>
-                                                </div>
-                                            </div>
-                                            <div class="mb-0">
-                                                <label class="form-label small fw-bold text-dark mb-1">Mã giao dịch ZaloPay (không bắt buộc)</label>
-                                                <input type="text" name="wallet_ref" class="form-control form-control-sm zalopay-ref-input" placeholder="Nhập mã GD ZaloPay để Admin đối soát nhanh">
+                                            <div class="alert alert-warning py-2 px-3 small mb-0 rounded-3">
+                                                <i class="fa-solid fa-hourglass-half me-1"></i> Sau khi chuyển khoản qua MoMo, bấm <strong>"GỬI ĐƠN &amp; CHỜ XÁC NHẬN"</strong>. Admin sẽ kiểm tra và bấm <strong>"Đã nhận tiền"</strong> để kích hoạt vé QR.
                                             </div>
                                         </div>
                                     </div>
                                 </div>
                             <% } %>
 
-                            <!-- Chi tiết 5: Thẻ Quốc tế / ATM -->
+                            <!-- Chi tiết 4: Thẻ Quốc tế / ATM -->
                             <% if (pm.id === 'card') { %>
                                 <div id="panel_card" class="payment-detail-panel p-3 p-md-4 rounded-4 border bg-light shadow-sm" style="display: none;">
                                     <h6 class="fw-bold text-dark mb-3 border-bottom pb-2">
@@ -528,22 +480,26 @@ function togglePaymentDetails() {
         });
     }
 
-    const isAuto = ['vnpay', 'momo', 'zalopay'].includes(selectedVal);
+    const isVnpay = selectedVal === 'vnpay';
     const noticeEl = document.getElementById('paymentStatusNotice');
     const submitBtn = document.getElementById('btnCheckoutSubmit');
     if (noticeEl) {
-        if (isAuto) {
-            noticeEl.className = 'alert alert-success border-success-subtle small mb-3 py-2';
-            noticeEl.innerHTML = '<i class="fa-solid fa-bolt text-success me-1"></i><strong>Thanh toán tự động:</strong> Hệ thống sẽ tự động xác nhận <strong>Đã thanh toán</strong> và cấp mã vé QR ngay lập tức!';
+        noticeEl.style.backgroundColor = '';
+        noticeEl.style.borderColor = '';
+        if (isVnpay) {
+            noticeEl.className = 'alert alert-primary border-primary-subtle small mb-3 py-2';
+            noticeEl.innerHTML = '<i class="fa-solid fa-shield-halved text-primary me-1"></i><strong>Chuyển hướng cổng VNPAY:</strong> Bạn sẽ sang trang thanh toán VNPAY và tự động quay về nhận vé QR ngay sau khi xác thực!';
         } else {
             noticeEl.className = 'alert alert-warning border-warning small mb-3 py-2';
             noticeEl.innerHTML = '<i class="fa-solid fa-hourglass-half text-warning-emphasis me-1"></i><strong>Chờ Admin duyệt:</strong> Đơn hàng sẽ giữ ghế và chuyển sang <strong>Đã thanh toán</strong> khi Admin ấn <strong>Đã nhận tiền</strong>.';
         }
     }
     if (submitBtn) {
-        submitBtn.innerHTML = isAuto
-            ? '<i class="fa-solid fa-bolt me-2"></i> THANH TOÁN TỰ ĐỘNG NGAY'
-            : '<i class="fa-solid fa-lock me-2"></i> GỬI ĐƠN & CHỜ XÁC NHẬN';
+        if (isVnpay) {
+            submitBtn.innerHTML = '<i class="fa-solid fa-arrow-up-right-from-square me-2"></i> THANH TOÁN QUA CỔNG VNPAY';
+        } else {
+            submitBtn.innerHTML = '<i class="fa-solid fa-lock me-2"></i> GỬI ĐƠN & CHỜ XÁC NHẬN';
+        }
     }
 }
 
@@ -561,7 +517,11 @@ function formatCardExpiry(inp) {
     }
 }
 
+let isCheckoutSubmitting = false;
 function validatePaymentForm() {
+    if (isCheckoutSubmitting) {
+        return false;
+    }
     const selected = document.querySelector('input[name="payment_method"]:checked');
     if (!selected) {
         alert('Vui lòng chọn phương thức thanh toán!');
@@ -590,8 +550,32 @@ function validatePaymentForm() {
             return false;
         }
     }
+    isCheckoutSubmitting = true;
+    const submitBtn = document.getElementById('btnCheckoutSubmit');
+    if (submitBtn) {
+        setTimeout(() => {
+            submitBtn.disabled = true;
+            submitBtn.innerHTML = '<span class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span> ĐANG CHUYỂN HƯỚNG...';
+        }, 0);
+        setTimeout(() => {
+            if (isCheckoutSubmitting) {
+                isCheckoutSubmitting = false;
+                submitBtn.disabled = false;
+                togglePaymentDetails();
+            }
+        }, 12000);
+    }
     return true;
 }
+
+window.addEventListener('pageshow', () => {
+    isCheckoutSubmitting = false;
+    const submitBtn = document.getElementById('btnCheckoutSubmit');
+    if (submitBtn) {
+        submitBtn.disabled = false;
+        togglePaymentDetails();
+    }
+});
 
 function copyToClipboard(text, btn) {
     navigator.clipboard.writeText(text).then(() => {

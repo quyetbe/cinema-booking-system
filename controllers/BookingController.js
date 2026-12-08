@@ -7,6 +7,7 @@ const Ticket = require('../models/Ticket');
 const QRCode = require('qrcode');
 const { getSystemSettings, getEnabledPaymentMethods, isAutoPaymentMethod } = require('../services/paymentConfig');
 const { bookingEvents } = require('../services/bookingEvents');
+const vnpayService = require('../services/vnpayService');
 
 const isProd = process.env.NODE_ENV === 'production';
 
@@ -25,6 +26,21 @@ function canAccessBooking(req, booking) {
         return true;
     }
     return false;
+}
+
+async function applyVnpayOutcome(booking, verified) {
+    if (verified.isSuccess) {
+        const bankInfo = verified.vnp_BankCode
+            ? `${verified.vnp_BankCode}${verified.vnp_CardType ? '/' + verified.vnp_CardType : ''}`
+            : 'GATEWAY';
+        const txNo = verified.vnp_TransactionNo || verified.vnp_TxnRef;
+        const note = `Thanh toán VNPAY (${bankInfo}) • Mã GD: ${txNo}`;
+        await Booking.confirmGatewayPayment(booking.id, note);
+        return;
+    }
+
+    const failNote = `Thanh toán VNPAY không thành công (Mã ${verified.vnp_ResponseCode}): ${verified.message}`;
+    await Booking.failGatewayPayment(booking.id, failNote);
 }
 
 class BookingController {
@@ -243,14 +259,14 @@ class BookingController {
             const grandTotal = seatTotal + comboTotal;
             const paymentSettings = await getSystemSettings();
             const paymentMethods = getEnabledPaymentMethods(paymentSettings);
+            const vnpayConfig = vnpayService.resolveVnpayConfig(paymentSettings, req);
             const activeUser = req.currentUser || req.session.clientUser || req.session.user || null;
             const transferMemo = `DATVE ${showtime.id} ${(activeUser && activeUser.phone ? activeUser.phone : '')}`.trim();
 
-            // Tạo QR code cục bộ cho VNPAY, MoMo, ZaloPay để hiển thị sắc nét kể cả offline
-            const [vnpayQrData, momoQrData, zalopayQrData] = await Promise.all([
-                QRCode.toDataURL(`VNPAY|TMN:${paymentSettings.payment_vnpay_tmn}|AMT:${grandTotal}|INFO:${transferMemo}`, { width: 220, margin: 2 }),
-                QRCode.toDataURL(`2|99|${paymentSettings.payment_momo_phone}|${paymentSettings.payment_momo_owner}||0|0|${grandTotal}|${transferMemo}|transfer_myqr`, { width: 220, margin: 2 }),
-                QRCode.toDataURL(`ZALOPAY|PHONE:${paymentSettings.payment_zalopay_phone}|OWNER:${paymentSettings.payment_zalopay_owner}|AMT:${grandTotal}|INFO:${transferMemo}`, { width: 220, margin: 2 })
+            // Tạo QR code cục bộ cho VNPAY, MoMo để hiển thị sắc nét kể cả offline
+            const [vnpayQrData, momoQrData] = await Promise.all([
+                QRCode.toDataURL(`VNPAY|TMN:${vnpayConfig.tmnCode}|AMT:${grandTotal}|INFO:${transferMemo}`, { width: 220, margin: 2 }),
+                QRCode.toDataURL(`2|99|${paymentSettings.payment_momo_phone}|${paymentSettings.payment_momo_owner}||0|0|${grandTotal}|${transferMemo}|transfer_myqr`, { width: 220, margin: 2 })
             ]);
 
             const breadcrumbs = [
@@ -270,11 +286,15 @@ class BookingController {
                 remainingSeconds,
                 paymentSettings,
                 paymentMethods,
+                vnpayInfo: {
+                    tmnCode: vnpayConfig.tmnCode,
+                    hasRealCredentials: vnpayConfig.hasRealCredentials,
+                    vnpUrl: vnpayConfig.vnpUrl
+                },
                 transferMemo,
                 paymentQrs: {
                     vnpay: vnpayQrData,
-                    momo: momoQrData,
-                    zalopay: zalopayQrData
+                    momo: momoQrData
                 },
                 error: req.query.error || null,
                 currentUser: activeUser,
@@ -287,8 +307,8 @@ class BookingController {
     }
 
     // 5. Xử lý Thanh toán vé:
-    // - VNPAY, MoMo, ZaloPay: Thanh toán tự động -> lập tức 'paid' & 'confirmed'
-    // - VietQR ngân hàng, Thẻ, Tiền mặt: Chờ Admin ấn 'Đã nhận tiền' -> 'pending'
+    // - VNPAY: Chuyển hướng sang cổng VNPAY Sandbox, tự động xác nhận qua ReturnURL/IPN
+    // - MoMo, VietQR ngân hàng, Thẻ, Tiền mặt: Chờ Admin ấn 'Đã nhận tiền' -> 'pending'
     static async processPayment(req, res) {
         const {
             showtime_id,
@@ -305,6 +325,13 @@ class BookingController {
 
         const bookingData = req.session.bookingData;
         if (!bookingData || Number(bookingData.showtimeId) !== Number(showtime_id)) {
+            const recentOrder = req.session.lastCreatedBooking;
+            if (recentOrder && Number(recentOrder.showtimeId) === Number(showtime_id) && (Date.now() - recentOrder.createdAt) < 120000) {
+                if (recentOrder.paymentMethod === 'vnpay') {
+                    return res.redirect(`/booking/vnpay-retry/${recentOrder.bookingCode}`);
+                }
+                return res.redirect(`/booking/success/${recentOrder.bookingCode}`);
+            }
             return res.redirect('/');
         }
 
@@ -325,19 +352,16 @@ class BookingController {
         const paymentSettings = await getSystemSettings();
         const enabledMethods = getEnabledPaymentMethods(paymentSettings).map(m => m.id);
         const selectedMethod = enabledMethods.includes(payment_method) ? payment_method : (enabledMethods[0] || 'vnpay');
-        const isAutoPayment = isAutoPaymentMethod(selectedMethod);
-        const autoTxCode = `${selectedMethod.toUpperCase()}-${Date.now().toString().slice(-6)}`;
+        const isVnpayGateway = selectedMethod === 'vnpay';
+        const isImmediateAuto = !isVnpayGateway && isAutoPaymentMethod(selectedMethod);
 
         // Ghi chú thanh toán an toàn (không lưu số thẻ đầy đủ hoặc CVV)
         let paymentNote = null;
-        if (selectedMethod === 'vnpay') {
-            paymentNote = `Thanh toán tự động VNPAY${vnpay_bank ? ' (' + String(vnpay_bank).trim() + ')' : ''} • Mã GD: ${autoTxCode}`;
+        if (isVnpayGateway) {
+            paymentNote = `Đang chờ thanh toán qua cổng VNPAY${vnpay_bank ? ' (' + String(vnpay_bank).trim() + ')' : ''}`;
         } else if (selectedMethod === 'momo') {
-            const ref = wallet_ref ? String(wallet_ref).trim() : autoTxCode;
-            paymentNote = `Thanh toán tự động Ví MoMo • Mã GD: ${ref}`;
-        } else if (selectedMethod === 'zalopay') {
-            const ref = wallet_ref ? String(wallet_ref).trim() : autoTxCode;
-            paymentNote = `Thanh toán tự động Ví ZaloPay • Mã GD: ${ref}`;
+            const ref = wallet_ref ? String(wallet_ref).trim() : '';
+            paymentNote = `Ví MoMo (${paymentSettings.payment_momo_phone || ''})${ref ? ' • Mã GD: ' + ref : ''}`;
         } else if (selectedMethod === 'card') {
             const digits = String(card_number || '').replace(/\D/g, '');
             const last4 = digits.length >= 4 ? digits.slice(-4) : '****';
@@ -357,6 +381,11 @@ class BookingController {
                 seat_code: s.seat_code,
                 price: s.calculated_price
             }));
+
+        if (selectedSeats.length === 0) {
+            delete req.session.bookingData;
+            return res.redirect(`/booking/seats/${showtime_id}?error=` + encodeURIComponent('Không tìm thấy thông tin ghế đã chọn. Vui lòng chọn lại ghế!'));
+        }
 
         // Chuẩn bị dữ liệu combo
         const comboList = [];
@@ -387,19 +416,231 @@ class BookingController {
                 combos: comboList,
                 paymentMethod: selectedMethod,
                 bookingType: 'online',
-                paymentStatus: isAutoPayment ? 'paid' : 'pending',
-                bookingStatus: isAutoPayment ? 'confirmed' : 'pending',
+                paymentStatus: isImmediateAuto ? 'paid' : 'pending',
+                bookingStatus: isImmediateAuto ? 'confirmed' : 'pending',
                 paymentNote,
                 sessionId: req.sessionID
             });
 
-            // Xóa session đặt vé tạm
+            // Xóa session đặt vé tạm và ghi nhận đơn vừa tạo để chống nhảy về trang chủ nếu double-submit
             delete req.session.bookingData;
+            req.session.lastCreatedBooking = {
+                bookingCode: result.bookingCode,
+                showtimeId: Number(showtime_id),
+                paymentMethod: selectedMethod,
+                createdAt: Date.now()
+            };
+            if (typeof req.session.save === 'function') {
+                await new Promise((resolve) => req.session.save(() => resolve()));
+            }
+
+            if (isVnpayGateway) {
+                const bankParam = vnpay_bank ? `?bank=${encodeURIComponent(String(vnpay_bank).trim())}` : '';
+                return res.redirect(`/booking/vnpay-retry/${result.bookingCode}${bankParam}`);
+            }
 
             return res.redirect(`/booking/success/${result.bookingCode}`);
         } catch (err) {
             console.error('Lỗi khi thanh toán booking:', err);
-            return res.redirect(`/booking/checkout/${showtime_id}?error=` + encodeURIComponent('Có lỗi xảy ra trong quá trình thanh toán! Vui lòng thử lại.'));
+            const errMsg = err && err.message && err.message.includes('ghế')
+                ? err.message
+                : 'Có lỗi xảy ra trong quá trình thanh toán! Vui lòng thử lại.';
+            return res.redirect(`/booking/checkout/${showtime_id}?error=` + encodeURIComponent(errMsg));
+        }
+    }
+
+    // 5b. Thanh toán lại qua cổng VNPAY cho đơn đang ở trạng thái pending
+    static async vnpayRetry(req, res) {
+        try {
+            const booking = await Booking.findByCode(req.params.bookingCode);
+            if (!booking || !canAccessBooking(req, booking)) {
+                return res.status(404).render('client/404', {
+                    title: 'Không Tìm Thấy Đơn Hàng',
+                    message: 'Không tìm thấy đơn đặt vé hoặc bạn không có quyền truy cập.'
+                });
+            }
+
+            if (booking.payment_method !== 'vnpay' || booking.payment_status !== 'pending' || booking.booking_status === 'cancelled') {
+                return res.redirect(`/booking/success/${booking.booking_code}`);
+            }
+
+            const paymentSettings = await getSystemSettings();
+            const vnpayConfig = vnpayService.resolveVnpayConfig(paymentSettings, req);
+            const selectedBank = String((req.query && req.query.bank) || '').trim();
+            if (vnpayConfig.hasRealCredentials) {
+                const paymentUrl = vnpayService.createPaymentUrl({
+                    tmnCode: vnpayConfig.tmnCode,
+                    hashSecret: vnpayConfig.hashSecret,
+                    vnpUrl: vnpayConfig.vnpUrl,
+                    returnUrl: vnpayConfig.returnUrl,
+                    amount: booking.total_amount,
+                    bookingCode: booking.booking_code,
+                    orderInfo: `Thanh toan ve xem phim ${booking.booking_code}`,
+                    bankCode: selectedBank,
+                    ipAddr: vnpayService.getClientIp(req),
+                    locale: 'vn'
+                });
+                return res.redirect(paymentUrl);
+            }
+
+            return res.redirect(`/booking/vnpay-sandbox-demo?bookingCode=${encodeURIComponent(booking.booking_code)}&bank=${encodeURIComponent(selectedBank)}`);
+        } catch (err) {
+            console.error('Lỗi vnpayRetry:', err);
+            return res.redirect(`/booking/success/${req.params.bookingCode}?error=${encodeURIComponent('Không thể kết nối cổng VNPAY. Vui lòng thử lại!')}`);
+        }
+    }
+
+    // 5c. Cổng mô phỏng VNPAY Sandbox cục bộ (chỉ dùng khi chưa cấu hình VNPAY_HASH_SECRET thật)
+    static async vnpaySandboxDemo(req, res) {
+        try {
+            const paymentSettings = await getSystemSettings();
+            const vnpayConfig = vnpayService.resolveVnpayConfig(paymentSettings, req);
+            const bookingCode = String(req.query.bookingCode || '').trim();
+            const booking = await Booking.findByCode(bookingCode);
+
+            if (!booking || !canAccessBooking(req, booking)) {
+                return res.status(404).render('client/404', {
+                    title: 'Không Tìm Thấy Giao Dịch',
+                    message: 'Không tìm thấy đơn hàng VNPAY hoặc bạn không có quyền truy cập.'
+                });
+            }
+
+            if (vnpayConfig.hasRealCredentials) {
+                return res.redirect(`/booking/vnpay-retry/${booking.booking_code}`);
+            }
+
+            if (booking.payment_status !== 'pending' || booking.booking_status === 'cancelled') {
+                return res.redirect(`/booking/success/${booking.booking_code}`);
+            }
+
+            return res.render('client/vnpay-sandbox-demo', {
+                title: `VNPAY Sandbox - ${booking.booking_code}`,
+                booking,
+                tmnCode: vnpayConfig.tmnCode,
+                returnUrl: vnpayConfig.returnUrl,
+                selectedBank: String(req.query.bank || 'NCB').trim() || 'NCB'
+            });
+        } catch (err) {
+            console.error('Lỗi vnpaySandboxDemo:', err);
+            return res.redirect('/my-tickets');
+        }
+    }
+
+    static async vnpaySandboxSubmit(req, res) {
+        try {
+            const paymentSettings = await getSystemSettings();
+            const vnpayConfig = vnpayService.resolveVnpayConfig(paymentSettings, req);
+            const bookingCode = String(req.body.booking_code || '').trim();
+            const booking = await Booking.findByCode(bookingCode);
+
+            if (!booking || !canAccessBooking(req, booking)) {
+                return res.status(404).render('client/404', {
+                    title: 'Không Tìm Thấy Giao Dịch',
+                    message: 'Không tìm thấy đơn hàng VNPAY.'
+                });
+            }
+
+            if (vnpayConfig.hasRealCredentials) {
+                return res.redirect(`/booking/vnpay-retry/${booking.booking_code}`);
+            }
+
+            const action = String(req.body.action || 'success');
+            const responseCode = action === 'cancel' ? '24' : (action === 'fail' ? '51' : '00');
+            const bankCode = String(req.body.bank_code || 'NCB').trim() || 'NCB';
+
+            const queryStr = vnpayService.createSandboxReturnQuery({
+                tmnCode: vnpayConfig.tmnCode,
+                hashSecret: vnpayConfig.effectiveSecret,
+                bookingCode: booking.booking_code,
+                amount: booking.total_amount,
+                bankCode,
+                responseCode
+            });
+
+            return res.redirect(`/booking/vnpay-return?${queryStr}`);
+        } catch (err) {
+            console.error('Lỗi vnpaySandboxSubmit:', err);
+            return res.redirect('/my-tickets');
+        }
+    }
+
+    // 5d. ReturnURL: VNPAY chuyển hướng khách hàng về sau khi thanh toán
+    static async vnpayReturn(req, res) {
+        try {
+            const paymentSettings = await getSystemSettings();
+            const vnpayConfig = vnpayService.resolveVnpayConfig(paymentSettings, req);
+            const verified = vnpayService.verifyReturnParams(req.query, vnpayConfig.effectiveSecret);
+
+            if (!verified.isValidSignature) {
+                return res.status(400).render('client/404', {
+                    title: 'Lỗi Xác Thực VNPAY (Invalid Checksum)',
+                    message: 'Chữ ký bảo mật HMAC-SHA512 từ VNPAY không hợp lệ hoặc dữ liệu đã bị thay đổi trên đường truyền.'
+                });
+            }
+
+            const booking = await Booking.findByCode(verified.vnp_TxnRef);
+            if (!booking) {
+                return res.status(404).render('client/404', {
+                    title: 'Không Tìm Thấy Đơn Hàng',
+                    message: `Không tìm thấy mã đơn hàng ${verified.vnp_TxnRef} trong hệ thống.`
+                });
+            }
+
+            const expectedVnpAmount = Math.round(Number(booking.total_amount) * 100);
+            if (expectedVnpAmount !== Number(verified.vnp_Amount)) {
+                return res.status(400).render('client/404', {
+                    title: 'Sai Lệch Số Tiền Thanh Toán',
+                    message: 'Số tiền trả về từ cổng VNPAY không khớp với tổng giá trị đơn vé.'
+                });
+            }
+
+            if (booking.payment_status === 'pending' && booking.booking_status !== 'cancelled') {
+                await applyVnpayOutcome(booking, verified);
+            }
+
+            return res.redirect(`/booking/success/${booking.booking_code}?vnpay=${verified.isSuccess ? 'success' : 'failed'}`);
+        } catch (err) {
+            console.error('Lỗi vnpayReturn:', err);
+            return res.status(500).render('client/404', {
+                title: 'Lỗi Xử Lý Kết Quả VNPAY',
+                message: isProd
+                    ? 'Có lỗi xảy ra khi xác nhận giao dịch VNPAY. Vui lòng kiểm tra lại mục Vé Đã Mua.'
+                    : 'Lỗi xử lý VNPAY Return: ' + err.message
+            });
+        }
+    }
+
+    // 5e. IPN URL: Server-to-Server webhook từ VNPAY (chuẩn RspCode v2.1.0)
+    static async vnpayIpn(req, res) {
+        try {
+            const paymentSettings = await getSystemSettings();
+            const vnpayConfig = vnpayService.resolveVnpayConfig(paymentSettings, req);
+            const verified = vnpayService.verifyReturnParams(req.query, vnpayConfig.effectiveSecret);
+
+            if (!verified.isValidSignature) {
+                return res.json({ RspCode: '97', Message: 'Checksum failed' });
+            }
+
+            const booking = await Booking.findByCode(verified.vnp_TxnRef);
+            if (!booking) {
+                return res.json({ RspCode: '01', Message: 'Order not found' });
+            }
+
+            const expectedVnpAmount = Math.round(Number(booking.total_amount) * 100);
+            if (expectedVnpAmount !== Number(verified.vnp_Amount)) {
+                return res.json({ RspCode: '04', Message: 'Invalid amount' });
+            }
+
+            if (booking.payment_status !== 'pending' || booking.booking_status === 'cancelled') {
+                return res.json({ RspCode: '02', Message: 'This order has been updated to the payment status' });
+            }
+
+            await applyVnpayOutcome(booking, verified);
+
+            return res.json({ RspCode: '00', Message: 'Confirm Success' });
+        } catch (err) {
+            console.error('Lỗi vnpayIpn:', err);
+            return res.json({ RspCode: '99', Message: 'Unknown error' });
         }
     }
 
@@ -437,7 +678,8 @@ class BookingController {
                 booking,
                 tickets,
                 combos,
-                paymentSettings
+                paymentSettings,
+                vnpayResult: req.query.vnpay || null
             });
         } catch (err) {
             console.error('Lỗi vé điện tử:', err);
